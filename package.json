@@ -1,0 +1,37 @@
+{
+  "name": "program-hub",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ProgramHub workspace for the Miaoda application contracts and local publisher.",
+  "workspaces": [
+    "packages/contracts",
+    "publisher"
+  ],
+  "scripts": {
+    "app:build": "npm --prefix program-hub-app run build",
+    "app:install": "npm --prefix program-hub-app ci --ignore-scripts && npm --prefix program-hub-app exec -- fullstack-cli action-plugin init",
+    "app:lint": "npm --prefix program-hub-app run lint",
+    "app:typecheck": "npm --prefix program-hub-app run type:check",
+    "bootstrap": "npm ci && npm run app:install",
+    "build": "npm run build:workspace && npm run app:build",
+    "build:workspace": "npm run build --workspaces --if-present",
+    "check": "npm run typecheck && npm run lint && npm test && npm run build",
+    "lint": "npm run lint:workspace && npm run app:lint",
+    "lint:workspace": "eslint packages publisher",
+    "publisher:check": "npm run check-config --workspace @program-hub/publisher",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck:workspace && npm run app:typecheck",
+    "typecheck:workspace": "npm run typecheck --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.4",
+    "eslint": "10.11.0",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.70.1"
+  }
+}

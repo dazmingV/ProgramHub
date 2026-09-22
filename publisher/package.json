@@ -1,0 +1,18 @@
+{
+  "name": "@program-hub/publisher",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "program-hub-publisher": "./dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check-config": "tsx src/main.ts --check-config",
+    "test": "tsx --test test/**/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@program-hub/contracts": "0.1.0"
+  }
+}
