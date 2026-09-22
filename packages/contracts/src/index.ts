@@ -11,7 +11,7 @@ export type UserRole = "user" | "admin";
 export type DictionaryTermKind = "customer" | "model" | "tube_count" | "feature" | "module";
 export type ProgramStatus = "active" | "inactive";
 export type FileRevisionStatus = "staged" | "available" | "rejected";
-export type ParseStatus = "structured" | "legacy_unstructured" | "invalid";
+export type ParseStatus = "structured" | "legacy_unstructured" | "naming_error";
 export type PublishBatchStatus = "draft" | "uploading" | "committed" | "failed";
 export type PublishAction = "add" | "replace" | "rename" | "remove";
 
@@ -37,7 +37,10 @@ export interface ProgramRecord {
   sourcePath: string;
   currentFileName: string;
   status: ProgramStatus;
+  parseStatus: ParseStatus;
   currentRevisionId: string | null;
+  businessUpdatedAt: string;
+  syncedAt: string;
 }
 
 export interface FileRevisionRecord {
@@ -45,20 +48,30 @@ export interface FileRevisionRecord {
   programId: string;
   sha256: string;
   sizeBytes: number;
-  storageToken: string;
+  storageToken: string | null;
   status: FileRevisionStatus;
+  fileNameSnapshot: string;
+  sourceUpdatedAt: string;
   createdAt: string;
+  verifiedAt: string | null;
 }
 
-export interface ProgramMetadataRecord {
-  programId: string;
-  customer: string;
-  model: string;
-  tubeCount: string;
-  features: readonly string[];
-  modules: readonly string[];
+export interface ParsedProgramMetadata {
+  customerId: string;
+  customerName: string;
+  modelId: string;
+  modelName: string;
+  tubeCountId: string;
+  tubeCountName: string;
+  featureIds: readonly string[];
+  featureNames: readonly string[];
+  moduleIds: readonly string[];
+  moduleNames: readonly string[];
   version: string;
-  parseStatus: ParseStatus;
+}
+
+export interface ProgramMetadataRecord extends ParsedProgramMetadata {
+  programId: string;
 }
 
 export interface PublishManifestFileV1 {
@@ -101,11 +114,18 @@ export interface PublishItemRecord {
 
 export interface DownloadRecord {
   id: string;
+  requestId: string;
+  event: "download_requested";
   feishuUserId: string;
+  programId: string;
   fileRevisionId: string;
   requestedAt: string;
   serialNumber: string | null;
   fileNameSnapshot: string;
   versionSnapshot: string | null;
   customerSnapshot: string | null;
+  modelSnapshot: string | null;
+  tubeCountSnapshot: string | null;
+  featureSnapshots: readonly string[];
+  moduleSnapshots: readonly string[];
 }

@@ -5,6 +5,7 @@
   "description": "ProgramHub workspace for the Miaoda application contracts and local publisher.",
   "workspaces": [
     "packages/contracts",
+    "packages/core",
     "publisher"
   ],
   "scripts": {
