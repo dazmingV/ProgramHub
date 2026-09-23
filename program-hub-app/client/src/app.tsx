@@ -11,6 +11,7 @@ import NotFound from './pages/NotFound/NotFound';
 import ProgramDetailPage from './pages/ProgramDetailPage/ProgramDetailPage';
 import ProgramMatchPage from './pages/ProgramMatchPage/ProgramMatchPage';
 import ProgramSearchPage from './pages/ProgramSearchPage/ProgramSearchPage';
+import PublishAdminPage from './pages/PublishAdminPage/PublishAdminPage';
 import RoleManagementPage from './pages/RoleManagementPage/RoleManagementPage';
 import { PROGRAM_ACCESS_ROLES, PROGRAM_ADMIN_ROLE } from '@shared/api.interface';
 
@@ -36,6 +37,7 @@ const RoutesComponent = () => {
         <Route path="admin/roles" element={admin(<RoleManagementPage />)} />
         <Route path="admin/dictionaries" element={admin(<DictionaryManagementPage />)} />
         <Route path="admin/downloads" element={admin(<AdminDownloadsPage />)} />
+        <Route path="admin/publish" element={admin(<PublishAdminPage />)} />
         <Route path="unauthorized" element={<main className="page-container narrow-page"><div className="empty-state"><h1>暂无程序中心权限</h1><p>请联系管理员把你的公司飞书账号加入“程序中心用户”或“程序中心管理员”角色。</p></div></main>} />
       </Route>
       <Route path="*" element={<NotFound />} />

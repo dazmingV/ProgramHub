@@ -9,10 +9,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "check-config": "tsx src/main.ts --check-config",
+    "dry-run": "tsx src/main.ts preview",
     "test": "tsx --test test/**/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@program-hub/contracts": "0.1.0"
+    "@program-hub/contracts": "0.1.0",
+    "@program-hub/core": "0.1.0"
   }
 }

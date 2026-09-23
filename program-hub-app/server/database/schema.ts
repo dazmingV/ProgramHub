@@ -117,6 +117,51 @@ export const fileAttachmentArray = customType<{
   },
 });
 
+export const publishItem = pgTable("publish_item", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  batchId: varchar("batch_id", { length: 64 }).notNull(),
+  path: text("path").notNull(),
+  fromPath: text("from_path"),
+  action: varchar("action", { length: 16 }).notNull(),
+  sha256: varchar("sha256", { length: 64 }),
+  sizeBytes: bigint("size_bytes", { mode: 'number' }),
+  sourceTime: customTimestamptz("source_time", { precision: 6 }),
+  parseStatus: varchar("parse_status", { length: 32 }).notNull(),
+  programId: varchar("program_id", { length: 64 }),
+  fileRevisionId: varchar("file_revision_id", { length: 64 }),
+  errorCode: varchar("error_code", { length: 64 }),
+  renameConfirmed: boolean("rename_confirmed").notNull().default(false),
+  sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("publish_item_batch_index").on(table.batchId),
+  foreignKey({
+    columns: [table.batchId],
+    foreignColumns: [publishBatch.id],
+    name: "publish_item_batch_id_fkey",
+  }).onDelete("cascade"),
+]);
+
+export const publishBatch = pgTable("publish_batch", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  publisherId: varchar("publisher_id", { length: 128 }).notNull(),
+  repositoryId: varchar("repository_id", { length: 128 }).notNull(),
+  repositoryRelativePath: text("repository_relative_path").notNull(),
+  svnRevision: varchar("svn_revision", { length: 64 }).notNull(),
+  manifestHash: varchar("manifest_hash", { length: 64 }).notNull(),
+  previousManifestHash: varchar("previous_manifest_hash", { length: 64 }),
+  status: varchar("status", { length: 16 }).notNull(),
+  manifest: jsonb("manifest").notNull(),
+  committedAt: customTimestamptz("committed_at", { precision: 6 }),
+  errorCode: varchar("error_code", { length: 64 }),
+  errorMessage: text("error_message"),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("updated_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("publish_batch_idempotency_unique").on(table.publisherId, table.repositoryId, table.manifestHash),
+  index("publish_batch_repository_status_index").on(table.repositoryId, table.status, table.committedAt),
+]);
+
 export const downloadRecord = pgTable("download_record", {
   id: varchar("id", { length: 64 }).primaryKey(),
   requestId: varchar("request_id", { length: 100 }).notNull(),
@@ -280,3 +325,5 @@ export const programTable = program;
 export const programFeatureTable = programFeature;
 export const programMetadataTable = programMetadata;
 export const programModuleTable = programModule;
+export const publishBatchTable = publishBatch;
+export const publishItemTable = publishItem;

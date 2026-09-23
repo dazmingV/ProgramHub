@@ -128,3 +128,50 @@ export interface SearchMembersRequest {
   pageSize?: number;
   page?: number;
 }
+
+export type PublishBatchStatusView = 'draft' | 'uploading' | 'committed' | 'failed';
+export type PublishActionView = 'add' | 'replace' | 'rename' | 'remove';
+export type PublishParseStatusView = 'structured' | 'legacy_unstructured' | 'naming_error';
+
+export interface PublishChangeSummaryView {
+  add: number;
+  replace: number;
+  rename: number;
+  remove: number;
+  error: number;
+}
+
+export interface PublishBatchSummaryView {
+  id: string;
+  publisherId: string;
+  repositoryId: string;
+  svnRevision: string;
+  manifestHash: string;
+  status: PublishBatchStatusView;
+  committedAt: string | null;
+  createdAt: string;
+  changeSummary: PublishChangeSummaryView;
+  errorCode: string | null;
+  errorMessage: string | null;
+}
+
+export interface PublishItemView {
+  path: string;
+  fromPath: string | null;
+  action: PublishActionView;
+  sha256: string | null;
+  sizeBytes: number | null;
+  parseStatus: PublishParseStatusView;
+  errorCode: string | null;
+  renameConfirmed: boolean;
+}
+
+export interface PublishBatchDetailView extends PublishBatchSummaryView {
+  repositoryRelativePath: string;
+  previousManifestHash: string | null;
+  items: PublishItemView[];
+}
+
+export interface PublishBatchListView {
+  items: PublishBatchSummaryView[];
+}

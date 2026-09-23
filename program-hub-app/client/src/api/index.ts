@@ -9,6 +9,8 @@ import type {
   ForceRoleDTO,
   MatchProgramsRequest,
   MatchProgramsResponse,
+  PublishBatchDetailView,
+  PublishBatchListView,
   RemoveMembersRequest,
   RequestDownloadRequest,
   RequestDownloadResponse,
@@ -74,6 +76,18 @@ export const requestDownload = (programId: string, data: RequestDownloadRequest)
   });
 export const getMyDownloads = () => request<DownloadRecordView[]>({ url: '/api/downloads/mine', method: 'GET' });
 export const getAllDownloads = () => request<DownloadRecordView[]>({ url: '/api/admin/downloads', method: 'GET' });
+
+export const getPublishBatches = (repositoryId?: string) =>
+  request<PublishBatchListView>({
+    url: '/api/admin/publish/batches',
+    method: 'GET',
+    params: repositoryId ? { repositoryId } : {},
+  });
+export const getPublishBatchDetail = (batchId: string) =>
+  request<PublishBatchDetailView>({
+    url: `/api/admin/publish/batches/${encodeURIComponent(batchId)}`,
+    method: 'GET',
+  });
 
 export const getAdminDictionaries = () =>
   request<DictionaryTermView[]>({ url: '/api/admin/dictionaries', method: 'GET' });

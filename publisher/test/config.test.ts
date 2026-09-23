@@ -38,3 +38,20 @@ test("allows HTTP for a local development runtime", () => {
   });
   assert.equal(config.baseUrl.origin, "http://127.0.0.1:3000");
 });
+
+test("accepts a numeric SVN revision override for direct folder mode", () => {
+  const config = loadPublisherConfig({ ...validEnvironment, PROGRAM_HUB_SVN_REVISION: "1234" });
+  assert.equal(config.svnRevisionOverride, "1234");
+});
+
+test("defaults SVN revision override to undefined when unset", () => {
+  const config = loadPublisherConfig(validEnvironment);
+  assert.equal(config.svnRevisionOverride, undefined);
+});
+
+test("rejects a non-numeric SVN revision override", () => {
+  assert.throws(
+    () => loadPublisherConfig({ ...validEnvironment, PROGRAM_HUB_SVN_REVISION: "r1234" }),
+    /PROGRAM_HUB_SVN_REVISION/,
+  );
+});

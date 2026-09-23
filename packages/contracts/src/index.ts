@@ -1,4 +1,38 @@
+import { createHash } from "node:crypto";
+
 export const PUBLISH_MANIFEST_VERSION = 1 as const;
+
+/** 递归按键名排序的稳定 JSON，用于发布清单哈希。 */
+export const canonicalizeJson = (value: unknown): string => {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalizeJson(item)).join(",")}]`;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  const pairs = keys.map((key) => `${JSON.stringify(key)}:${canonicalizeJson(record[key])}`);
+  return `{${pairs.join(",")}}`;
+};
+
+/** 清单哈希覆盖内容字段，不含 generatedAt，保证同一内容重复提交幂等。 */
+export const computePublishManifestHash = (content: {
+  repositoryRelativePath: string;
+  svnRevision: string;
+  previousManifestHash: string | null;
+  files: ReadonlyArray<Pick<PublishManifestFileV1, "path" | "sizeBytes" | "sha256" | "sourceTime" | "parseStatus">>;
+}): string => {
+  const sortedFiles = [...content.files].sort((left, right) => left.path.localeCompare(right.path));
+  return createHash("sha256")
+    .update(
+      canonicalizeJson({
+        repositoryRelativePath: content.repositoryRelativePath,
+        svnRevision: content.svnRevision,
+        previousManifestHash: content.previousManifestHash,
+        files: sortedFiles,
+      }),
+    )
+    .digest("hex");
+};
 
 export const CAPACITY_POLICY = {
   warningRatio: 0.7,

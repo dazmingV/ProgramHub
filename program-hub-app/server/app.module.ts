@@ -7,6 +7,7 @@ import { ViewModule } from './modules/view/view.module';
 import { DictionariesModule } from './modules/dictionaries/dictionaries.module';
 import { DownloadsModule } from './modules/downloads/downloads.module';
 import { ProgramsModule } from './modules/programs/programs.module';
+import { PublisherModule } from './modules/publisher/publisher.module';
 import { RoleManagerModule } from './modules/role-manager/role-manager.module';
 
 @Module({
@@ -18,6 +19,7 @@ import { RoleManagerModule } from './modules/role-manager/role-manager.module';
     DictionariesModule,
     DownloadsModule,
     RoleManagerModule,
+    PublisherModule,
     // ====== @route-section: business-modules END ======
 
     // ⚠️ @route-order: last
