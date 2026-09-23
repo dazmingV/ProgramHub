@@ -13,7 +13,7 @@
     "app:install": "npm --prefix program-hub-app ci --ignore-scripts && npm --prefix program-hub-app exec -- fullstack-cli action-plugin init",
     "app:lint": "npm --prefix program-hub-app run lint",
     "app:typecheck": "npm --prefix program-hub-app run type:check",
-    "bootstrap": "npm ci && npm run app:install",
+    "bootstrap": "npm ci && npm run build:workspace && npm run app:install",
     "build": "npm run build:workspace && npm run app:build",
     "build:workspace": "npm run build --workspaces --if-present",
     "check": "npm run typecheck && npm run lint && npm test && npm run build",

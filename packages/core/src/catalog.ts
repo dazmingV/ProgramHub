@@ -8,6 +8,11 @@ import type {
 } from "@program-hub/contracts";
 
 import { DomainValidationError } from "./errors.js";
+import {
+  assertCurrentRevisionDownloadable,
+  assertDownloadRetryMatches,
+  normalizeDownloadRequest,
+} from "./download-policy.js";
 import type { FileNameParseResult } from "./filename-parser.js";
 import type { MatchCandidate } from "./matcher.js";
 import type { SearchCandidate } from "./search.js";
@@ -259,45 +264,17 @@ export class ProgramCatalog {
   }
 
   requestDownload(input: RequestDownloadInput): DownloadAuthorization {
-    const requestIdHasControlCharacter = [...input.requestId].some((character) => {
-      const codePoint = character.codePointAt(0);
-      return codePoint !== undefined && (codePoint <= 31 || (codePoint >= 127 && codePoint <= 159));
+    const serialNumber = normalizeDownloadRequest({
+      requestId: input.requestId,
+      userId: input.feishuUserId,
+      serialNumber: input.serialNumber,
     });
-    if (
-      input.requestId.length === 0 ||
-      input.requestId.length > 100 ||
-      input.requestId.trim() !== input.requestId ||
-      requestIdHasControlCharacter
-    ) {
-      throw new DomainValidationError("invalid_request_id", "下载请求 ID 必须为 1～100 个无控制字符的字符。");
-    }
-    if (
-      input.feishuUserId.length === 0 ||
-      input.feishuUserId.length > 128 ||
-      input.feishuUserId.trim() !== input.feishuUserId
-    ) {
-      throw new DomainValidationError("invalid_user_id", "用户 ID 必须为 1～128 个字符。");
-    }
     assertIsoTimestamp(input.requestedAt, "requestedAt");
-    const serialNumber = input.serialNumber?.trim() || null;
-    const serialNumberHasControlCharacter = serialNumber !== null && [...serialNumber].some((character) => {
-      const codePoint = character.codePointAt(0);
-      return codePoint !== undefined && (codePoint <= 31 || (codePoint >= 127 && codePoint <= 159));
-    });
-    if (serialNumber !== null && ([...serialNumber].length > 128 || serialNumberHasControlCharacter)) {
-      throw new DomainValidationError("invalid_serial_number", "SN 不能超过 128 个 Unicode 字符或包含控制字符。");
-    }
 
     const idempotencyKey = `${input.feishuUserId}\u0000${input.requestId}`;
     const existing = this.#downloads.get(idempotencyKey);
     if (existing !== undefined) {
-      if (
-        existing.programId !== input.programId ||
-        existing.fileRevisionId !== input.fileRevisionId ||
-        existing.serialNumber !== serialNumber
-      ) {
-        throw new DomainValidationError("request_id_conflict", "同一下载请求 ID 不能绑定不同的程序、修订或 SN。");
-      }
+      assertDownloadRetryMatches(existing, input.programId, input.fileRevisionId, serialNumber);
       return {
         record: cloneDownloadRecord(existing),
         revision: cloneRevision(this.#requiredRevision(existing.fileRevisionId)),
@@ -306,18 +283,7 @@ export class ProgramCatalog {
 
     const program = this.#requiredProgram(input.programId);
     const revision = this.#requiredRevision(input.fileRevisionId);
-    if (program.status !== "active") {
-      throw new DomainValidationError("program_inactive", "失效程序不能下载。");
-    }
-    if (program.parseStatus === "naming_error") {
-      throw new DomainValidationError("program_naming_error", "命名异常程序不能下载。");
-    }
-    if (revision.programId !== program.id || program.currentRevisionId !== revision.id) {
-      throw new DomainValidationError("revision_not_current", "请求的文件修订不是程序当前修订。");
-    }
-    if (revision.status !== "available" || revision.storageToken === null) {
-      throw new DomainValidationError("revision_unavailable", "文件修订尚未完成完整性校验。");
-    }
+    assertCurrentRevisionDownloadable(program, revision);
 
     const metadata = this.#metadata.get(program.id);
     const record: DownloadRecord = {

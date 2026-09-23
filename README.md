@@ -1,17 +1,17 @@
 # 程序中心（ProgramHub）
 
-本项目按 Goal 串行开发程序中心。G0「冻结实施基线」、G1「工程基础与可运行验证环境」和 G2「解析、匹配、程序与文件核心」已完成；G3 的飞书身份、服务接口和网页闭环尚未启动。
+本项目按 Goal 串行开发程序中心。G0「冻结实施基线」、G1「工程基础与可运行验证环境」、G2「解析、匹配、程序与文件核心」和 G3「飞书身份、权限与网页闭环」已完成；下一阶段是 G4「本地发布与异常恢复」。
 
 第一版采用飞书妙搭全栈应用，从公司飞书工作台打开；办公电脑在人工完成 SVN 更新后运行本地发布工具。妙搭托管页面、业务、数据和程序文件，不需要公司提供 Linux 或 Windows 服务器。入口、身份、发布与授权规则见 [产品与架构设计](docs/architecture.md)，实现进度见 [项目进度](ROADMAP.md)。
 
-已创建公司飞书账号名下的妙搭全栈应用「程序中心」，应用 ID 由 `program-hub-app/.spark/meta.json` 管理。当前已实现可独立测试的命名解析、精确匹配、文件名搜索、程序与文件修订、下载资格和下载记录领域核心；这些能力尚未接入妙搭数据库、服务接口或页面，也未推送或发布到线上。
+已创建公司飞书账号名下的妙搭全栈应用「程序中心」，应用 ID 由 `program-hub-app/.spark/meta.json` 管理。当前已实现命名解析、精确匹配、文件名搜索、程序详情、60 秒签名下载、本人和全局下载记录、配置字典，以及基于妙搭真实角色的程序中心内账号管理。开发库 Schema 和隔离验收数据已建立，应用仍未推送或发布到线上。
 
 ## 当前工程
 
 | 路径 | 职责 |
 | --- | --- |
 | `program-hub-app/` | 飞书妙搭官方 NestJS＋React 全栈工程 |
-| `packages/contracts/` | 程序、文件修订、用户授权、发布批次、下载记录和发布清单的共享类型 |
+| `packages/contracts/` | 程序、文件修订、发布批次、下载记录和发布清单的共享类型 |
 | `packages/core/` | 文件名解析、精确匹配、搜索、程序修订和下载记录领域核心 |
 | `publisher/` | Windows 本地发布工具基础；G1 只实现无密钥配置校验 |
 | `.env.example` | 本地发布工具的非敏感配置示例 |
@@ -42,7 +42,7 @@ npm run check
 npm --prefix program-hub-app run dev:local
 ```
 
-该命令会临时拉取被 `.gitignore` 排除的 `.env.local`。停止开发后不应提交该文件。应用发布与线上部署不属于当前已完成阶段。
+该命令会临时拉取被 `.gitignore` 排除的 `.env.local`。停止开发后不应提交该文件。本地页面验证不等于 Windows 飞书工作台验收；应用发布、正式可见范围和线上部署不属于当前已完成阶段。
 
 验证发布工具配置时，从 `.env.example` 取得变量并通过进程环境传入：
 
@@ -59,5 +59,7 @@ npm run publisher:check
 - [技术设计](docs/technical-design.md)
 - [程序文件命名协议](docs/naming-protocol.md)
 - [验收记录](docs/acceptance-report.md)
+- [用户手册](docs/user-guide.md)
+- [管理员手册](docs/admin-guide.md)
 - [Goal 施工清单](goals/20260922-1257-program-center-v1.md)
 - [项目进度](ROADMAP.md)

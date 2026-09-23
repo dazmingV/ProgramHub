@@ -7,20 +7,12 @@ export const CAPACITY_POLICY = {
   baselineLargestFileBytes: 15 * 1_000_000,
 } as const;
 
-export type UserRole = "user" | "admin";
 export type DictionaryTermKind = "customer" | "model" | "tube_count" | "feature" | "module";
 export type ProgramStatus = "active" | "inactive";
 export type FileRevisionStatus = "staged" | "available" | "rejected";
 export type ParseStatus = "structured" | "legacy_unstructured" | "naming_error";
 export type PublishBatchStatus = "draft" | "uploading" | "committed" | "failed";
 export type PublishAction = "add" | "replace" | "rename" | "remove";
-
-export interface UserAccessRecord {
-  feishuUserId: string;
-  role: UserRole;
-  enabled: boolean;
-  grantedAt: string;
-}
 
 export interface DictionaryTermRecord {
   id: string;

@@ -16,7 +16,7 @@
 
 ## 执行边界
 
-- G0～G2 已完成；G3 及后续身份、页面、数据库 Schema、真实 SVN、线上发布和生产部署尚未启动。
+- G0～G3 已完成；G4 及后续本地发布、真实 SVN、线上发布和生产部署尚未启动。G3 开发库包含明确标识的隔离验收程序和一条下载记录，不得当作正式发布数据。
 - 架构文档区分已确认规则、设计建议和待明确事项；不得把建议、官方空白骨架或历史讨论当作已验收功能。
 - SVN 是程序发布来源；发布工具不自动执行 `svn update`，只发布用户已经更新并确认的工作副本。客户展示筛选与访问权限分开，SN 不参与核心匹配。
 - 命名协议以 `docs/naming-protocol.md` 为准，技术边界以 `docs/technical-design.md` 为准；两者不得复制或改写 `docs/architecture.md` 的产品规则。
@@ -27,7 +27,7 @@
 
 - 统一使用 Node.js 24；通过 `.nvmrc` 选择版本。
 - `npm run bootstrap` 可复现安装根工作区与妙搭工程依赖。
-- `npm run check` 依次执行根工作区和妙搭工程的类型检查、ESLint／Stylelint、34 个单元测试及构建。
+- `npm run check` 依次执行根工作区和妙搭工程的类型检查、ESLint／Stylelint、38 个单元测试及构建。
 - 发布工具配置用 `npm run publisher:check` 验证；缺少必需变量必须失败。
 - 本地妙搭运行验证使用 `npm --prefix program-hub-app run dev:local`；该命令需要已授权的公司飞书账号，并会生成被忽略的 `.env.local`。
 
