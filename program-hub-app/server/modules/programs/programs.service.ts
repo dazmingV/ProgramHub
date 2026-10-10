@@ -55,8 +55,10 @@ export class ProgramsService {
       ) {
         throw new DomainValidationError('invalid_match_query', '匹配条件格式无效。');
       }
-      const candidates = await this.loadCandidates();
-      const commonCustomerId = await this.getCommonCustomerId();
+      const [candidates, commonCustomerId] = await Promise.all([
+        this.loadCandidates(),
+        this.getCommonCustomerId(),
+      ]);
       const result = findExactMatches(
         candidates.filter(
           (candidate): candidate is LoadedCandidate & { metadata: ProgramMetadataRecord } =>
@@ -115,31 +117,31 @@ export class ProgramsService {
   }
 
   private async loadCandidates(): Promise<LoadedCandidate[]> {
-    const [baseRows, featureRows, moduleRows] = await Promise.all([
-      this.db
-        .select({ program, revision: fileRevision, metadata: programMetadata })
-        .from(program)
-        .innerJoin(fileRevision, eq(program.currentRevisionId, fileRevision.id))
-        .leftJoin(programMetadata, eq(program.id, programMetadata.programId)),
-      this.db.select().from(programFeature),
-      this.db.select().from(programModule),
-    ]);
-    const features = new Map<string, Array<{ id: string; name: string }>>();
-    for (const row of featureRows) {
-      const values = features.get(row.programId) ?? [];
-      values.push({ id: row.termId, name: row.nameSnapshot });
-      features.set(row.programId, values);
-    }
-    const modules = new Map<string, Array<{ id: string; name: string }>>();
-    for (const row of moduleRows) {
-      const values = modules.get(row.programId) ?? [];
-      values.push({ id: row.termId, name: row.nameSnapshot });
-      modules.set(row.programId, values);
+    const rows = await this.db
+      .select({ program, revision: fileRevision, metadata: programMetadata, feature: programFeature, module: programModule })
+      .from(program)
+      .innerJoin(fileRevision, eq(program.currentRevisionId, fileRevision.id))
+      .leftJoin(programMetadata, eq(program.id, programMetadata.programId))
+      .leftJoin(programFeature, eq(program.id, programFeature.programId))
+      .leftJoin(programModule, eq(program.id, programModule.programId));
+    const grouped = new Map<string, {
+      row: (typeof rows)[number];
+      features: Map<string, string>;
+      modules: Map<string, string>;
+    }>();
+    for (const row of rows) {
+      let candidate = grouped.get(row.program.id);
+      if (candidate === undefined) {
+        candidate = { row, features: new Map(), modules: new Map() };
+        grouped.set(row.program.id, candidate);
+      }
+      if (row.feature !== null) candidate.features.set(row.feature.termId, row.feature.nameSnapshot);
+      if (row.module !== null) candidate.modules.set(row.module.termId, row.module.nameSnapshot);
     }
 
-    return baseRows.map((row) => {
-      const featureValues = (features.get(row.program.id) ?? []).sort((left, right) => left.id.localeCompare(right.id));
-      const moduleValues = (modules.get(row.program.id) ?? []).sort((left, right) => left.id.localeCompare(right.id));
+    return [...grouped.values()].map(({ row, features, modules }) => {
+      const featureValues = [...features].sort(([left], [right]) => left.localeCompare(right));
+      const moduleValues = [...modules].sort(([left], [right]) => left.localeCompare(right));
       return {
         program: {
           id: row.program.id,
@@ -177,10 +179,10 @@ export class ProgramsService {
                 modelName: row.metadata.modelName,
                 tubeCountId: row.metadata.tubeCountId,
                 tubeCountName: row.metadata.tubeCountName,
-                featureIds: featureValues.map((value) => value.id),
-                featureNames: featureValues.map((value) => value.name),
-                moduleIds: moduleValues.map((value) => value.id),
-                moduleNames: moduleValues.map((value) => value.name),
+                featureIds: featureValues.map(([id]) => id),
+                featureNames: featureValues.map(([, name]) => name),
+                moduleIds: moduleValues.map(([id]) => id),
+                moduleNames: moduleValues.map(([, name]) => name),
                 version: row.metadata.version,
               },
         storageBucketId: row.revision.storageBucketId,

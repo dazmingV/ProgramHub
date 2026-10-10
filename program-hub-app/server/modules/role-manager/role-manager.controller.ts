@@ -2,9 +2,7 @@ import { Body, Controller, Delete, Get, Param, Post, Put, Query } from '@nestjs/
 import {
   AuthorizationSDK,
   CanRole,
-  type MemberMutationData,
   type MemberType,
-  type RoleMemberDTO,
 } from '@lark-apaas/fullstack-nestjs-core';
 
 import {
@@ -18,29 +16,9 @@ import {
 } from '@shared/api.interface';
 import { BusinessException } from '@server/common/interfaces/exception.interface';
 import { ResponseCode } from '@server/common/constants/api_response_code';
+import { hasRoleMemberAfterRemoval } from './role-member-policy';
 
 const REQUIRED_ROLES = new Set([PROGRAM_USER_ROLE, PROGRAM_ADMIN_ROLE]);
-
-function ids<T>(items: T[] | undefined, read: (item: T) => string | undefined): Set<string> {
-  return new Set((items ?? []).flatMap((item) => {
-    const value = read(item);
-    return value === undefined ? [] : [value];
-  }));
-}
-
-function hasMemberAfterRemoval(current: RoleMemberDTO, removal: MemberMutationData): boolean {
-  if (current.allEmployees || current.public) return true;
-  if ((current.presetGroup?.isContainsAdmin ?? false) && removal.isContainsAdmin !== true) return true;
-
-  const removedUsers = ids(removal.userList, (item) => item.userID);
-  if ((current.userList ?? []).some((item) => item.userID !== undefined && !removedUsers.has(item.userID))) return true;
-
-  const removedDepartments = ids(removal.departmentList, (item) => item.id);
-  if ((current.departmentList ?? []).some((item) => item.id !== undefined && !removedDepartments.has(item.id))) return true;
-
-  const removedChats = ids(removal.groupChatList, (item) => item.chatID);
-  return (current.groupChatList ?? []).some((item) => item.chatID !== undefined && !removedChats.has(item.chatID));
-}
 
 class ListMembersQueryDto {
   type?: MemberType;
@@ -102,7 +80,7 @@ export class RoleManagerController {
   async removeMembers(@Param('bizID') bizID: string, @Body() dto: RemoveMembersRequest) {
     if (bizID === PROGRAM_ADMIN_ROLE) {
       const role = await this.authzSDK.roles.get(bizID);
-      if (role.roleMembers === undefined || !hasMemberAfterRemoval(role.roleMembers, dto.members)) {
+      if (role.roleMembers === undefined || !hasRoleMemberAfterRemoval(role.roleMembers, dto.members)) {
         throw new BusinessException(ResponseCode.CONFLICT, '管理员角色必须至少保留一名成员或应用开发者');
       }
     }

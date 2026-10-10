@@ -12,6 +12,7 @@
     "app:build": "npm --prefix program-hub-app run build",
     "app:install": "npm --prefix program-hub-app ci --ignore-scripts && npm --prefix program-hub-app exec -- fullstack-cli action-plugin init",
     "app:lint": "npm --prefix program-hub-app run lint",
+    "app:test": "tsx --test program-hub-app/server/**/*.test.ts",
     "app:typecheck": "npm --prefix program-hub-app run type:check",
     "bootstrap": "npm ci && npm run build:workspace && npm run app:install",
     "build": "npm run build:workspace && npm run app:build",
@@ -20,7 +21,7 @@
     "lint": "npm run lint:workspace && npm run app:lint",
     "lint:workspace": "eslint packages publisher",
     "publisher:check": "npm run check-config --workspace @program-hub/publisher",
-    "test": "npm run test --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present && npm run app:test",
     "typecheck": "npm run typecheck:workspace && npm run app:typecheck",
     "typecheck:workspace": "npm run typecheck --workspaces --if-present"
   },

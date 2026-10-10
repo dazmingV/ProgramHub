@@ -7,16 +7,16 @@
 ## 目录约定
 
 - 根目录维护项目规范、概览、进度以及统一验证入口。
-- `docs/` 保存产品与架构文档；`docs/architecture.md` 是产品设计的内容源，其他文档按职责引用。
+- `docs/` 保存产品与架构文档；`docs/architecture.md` 是产品设计的内容源，`docs/deployment-runbook.md` 记录上线门禁与恢复步骤，其他文档按职责引用。
 - `goals/` 保存按依赖顺序执行的施工清单和检查点证据索引。当前清单见 `goals/20260922-1257-program-center-v1.md`。
 - `program-hub-app/` 是飞书妙搭官方 NestJS＋React 全栈工程。它保持独立依赖树，不加入根 npm workspace；后续部署必须按妙搭 `sprint/default` 分支和发布流程处理。
 - `packages/contracts/` 保存跨妙搭应用与本地发布工具共享的数据边界和协议类型，不放业务流程实现。
 - `packages/core/` 保存不依赖数据库和 HTTP 的解析、匹配、搜索、程序修订及下载记录领域逻辑；妙搭服务端和发布工具复用该包，不复制规则。
-- `publisher/` 保存 Windows 本地发布工具；G1 仅包含配置校验，SVN 扫描与发布属于 G4。
+- `publisher/` 保存 Windows 本地发布工具，包括工作副本或直接目录扫描、预览、人工确认发布与失败重试。
 
 ## 执行边界
 
-- G0～G3 已完成；G4 及后续本地发布、真实 SVN、线上发布和生产部署尚未启动。G3 开发库包含明确标识的隔离验收程序和一条下载记录，不得当作正式发布数据。
+- G0～G4 已完成，G5 正在做本地集成回归与交付候选；真实 Windows 飞书、整库和文件对象恢复、线上发布及生产部署尚未验收。开发库包含 G3～G5 隔离验收程序和下载记录，不得当作正式发布数据。
 - 架构文档区分已确认规则、设计建议和待明确事项；不得把建议、官方空白骨架或历史讨论当作已验收功能。
 - SVN 是程序发布来源；发布工具不自动执行 `svn update`，只发布用户已经更新并确认的工作副本。客户展示筛选与访问权限分开，SN 不参与核心匹配。
 - 命名协议以 `docs/naming-protocol.md` 为准，技术边界以 `docs/technical-design.md` 为准；两者不得复制或改写 `docs/architecture.md` 的产品规则。
@@ -27,7 +27,7 @@
 
 - 统一使用 Node.js 24；通过 `.nvmrc` 选择版本。
 - `npm run bootstrap` 可复现安装根工作区与妙搭工程依赖。
-- `npm run check` 依次执行根工作区和妙搭工程的类型检查、ESLint／Stylelint、38 个单元测试及构建。
+- `npm run check` 依次执行根工作区和妙搭工程的类型检查、ESLint／Stylelint、65 个单元测试及构建。
 - 发布工具配置用 `npm run publisher:check` 验证；缺少必需变量必须失败。
 - 本地妙搭运行验证使用 `npm --prefix program-hub-app run dev:local`；该命令需要已授权的公司飞书账号，并会生成被忽略的 `.env.local`。
 

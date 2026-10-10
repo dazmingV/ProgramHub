@@ -24,6 +24,7 @@ import type {
   RequestDownloadResponse,
 } from '@shared/api.interface';
 import { ProgramsService } from '../programs/programs.service';
+import { isUniqueConstraintError } from './db-error';
 
 const DOWNLOAD_URL_TTL_SECONDS = 60;
 
@@ -138,7 +139,7 @@ export class DownloadsService {
           })
           .returning();
       } catch (error) {
-        if ((error as { code?: string }).code !== '23505') throw error;
+        if (!isUniqueConstraintError(error)) throw error;
         const raced = await this.findByRequest(userId, input.requestId);
         if (raced === undefined) throw error;
         assertDownloadRetryMatches(toContract(raced), programId, input.fileRevisionId, serialNumber);
