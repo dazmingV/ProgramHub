@@ -1,39 +1,30 @@
 {
   "name": "program-hub",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "ProgramHub workspace for the Miaoda application contracts and local publisher.",
+  "description": "ProgramHub local personal MVP for managing and matching Inovance PLC programs from a read-only SVN directory.",
   "workspaces": [
-    "packages/contracts",
     "packages/core",
-    "publisher"
+    "apps/local-hub"
   ],
   "scripts": {
-    "app:build": "npm --prefix program-hub-app run build",
-    "app:install": "npm --prefix program-hub-app ci --ignore-scripts && npm --prefix program-hub-app exec -- fullstack-cli action-plugin init",
-    "app:lint": "npm --prefix program-hub-app run lint",
-    "app:test": "tsx --test program-hub-app/server/**/*.test.ts",
-    "app:typecheck": "npm --prefix program-hub-app run type:check",
-    "bootstrap": "npm ci && npm run build:workspace && npm run app:install",
-    "build": "npm run build:workspace && npm run app:build",
-    "build:workspace": "npm run build --workspaces --if-present",
+    "build": "npm run build --workspace @program-hub/core && npm run build --workspace @program-hub/local-hub",
     "check": "npm run typecheck && npm run lint && npm test && npm run build",
-    "lint": "npm run lint:workspace && npm run app:lint",
-    "lint:workspace": "eslint packages publisher",
-    "publisher:check": "npm run check-config --workspace @program-hub/publisher",
-    "test": "npm run test --workspaces --if-present && npm run app:test",
-    "typecheck": "npm run typecheck:workspace && npm run app:typecheck",
-    "typecheck:workspace": "npm run typecheck --workspaces --if-present"
+    "dev": "npm run build --workspace @program-hub/core && npm run dev --workspace @program-hub/local-hub",
+    "lint": "eslint packages apps",
+    "start": "npm run start --workspace @program-hub/local-hub",
+    "test": "npm run build --workspace @program-hub/core && npm run test --workspaces --if-present",
+    "typecheck": "npm run build --workspace @program-hub/core && npm run typecheck --workspace @program-hub/local-hub"
   },
   "engines": {
     "node": ">=24 <25"
   },
   "devDependencies": {
-    "@eslint/js": "10.0.1",
-    "@types/node": "22.20.4",
-    "eslint": "10.11.0",
-    "tsx": "4.23.15",
-    "typescript": "6.0.3",
-    "typescript-eslint": "8.70.1"
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.0.0",
+    "eslint": "^10.11.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.70.1"
   }
 }

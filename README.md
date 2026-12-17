@@ -1,67 +1,45 @@
 # 程序中心（ProgramHub）
 
-本项目按 Goal 串行开发程序中心。G0～G4 已完成，G5「集成回归与交付候选」正在收尾；当前为本地候选，真实恢复演练、Windows 飞书验收与线上发布尚未完成。
+面向个人使用的本地单机汇川 PLC 程序管理工具，支持 Mac 与 Windows 双平台运行。它对本地 SVN 工作副本执行**严格只读扫描**，解决真实目录中大量自由命名工程文件夹难以按配置查找、核对和干净打包发给现场的问题。
 
-第一版采用飞书妙搭全栈应用，从公司飞书工作台打开；办公电脑在人工完成 SVN 更新后运行本地发布工具。妙搭托管页面、业务、数据和程序文件，不需要公司提供 Linux 或 Windows 服务器。入口、身份、发布与授权规则见 [产品与架构设计](docs/architecture.md)，实现进度见 [项目进度](ROADMAP.md)。
+## 核心能力（个人 MVP 规划）
 
-已创建公司飞书账号名下的妙搭全栈应用「程序中心」，应用 ID 由 `program-hub-app/.spark/meta.json` 管理。当前已实现命名解析、精确匹配、文件名搜索、程序详情、60 秒签名下载、本人和全局下载记录、配置字典，以及基于妙搭真实角色的程序中心内账号管理；本地发布工具支持工作副本或直接目录扫描、变更预览、人工确认发布与断点恢复，服务端提供发布批次接口，管理后台可查看发布批次与明细。开发库 Schema 和隔离验收数据已建立，应用仍未推送或发布到线上。
+- **只读扫描**：自动识别含 `.hcp` 的汇川工程文件夹（命中即停下钻，自然过滤 `BackUP/` 与 `Simulator/`）及程序 `.zip`，支持配置忽略纯资料目录，绝不改动 SVN 原始文件。
+- **6 维度标签管理**：拆分 **PLC 型号、设备系列、管数、客户、功能标签（多选）、模块标签（多选）**，扫描时按路径与名称自动初筛提取，支持界面手工核对、修正与备注。
+- **双模式查询**：默认「灵活筛选＋关键词搜索」随时翻找；一键切到「严格精确匹配」（功能／模块集合无序完全相等，缺项不匹配）用于正式发程序前的精准核对。
+- **取用与追溯**：支持一键在 Finder／资源管理器中定位、一键打包干净 `.zip`（默认剔除 `BackUP`/`Simulator`/`.tmp`/`.datBAK` 等冗余文件，可选原样完整）以及可选填设备 SN 记录本地历史。
+- **双机同步**：单文件本地 SQLite（可自定义路径）＋一键导出／导入 JSON 快照，方便在 Mac 与公司 Windows 办公电脑间同步标签和 SN 记录。
 
-## 当前工程
+## 目录结构
 
 | 路径 | 职责 |
 | --- | --- |
-| `program-hub-app/` | 飞书妙搭官方 NestJS＋React 全栈工程 |
-| `packages/contracts/` | 程序、文件修订、发布批次、下载记录和发布清单的共享类型 |
-| `packages/core/` | 文件名解析、精确匹配、搜索、程序修订和下载记录领域核心 |
-| `publisher/` | 本地发布工具：配置校验、工作副本状态、变更预览、人工确认发布与凭据管理 |
-| `.env.example` | 本地发布工具的非敏感配置示例 |
-| `program-hub-app/.env.example` | 妙搭应用的非敏感日志配置示例 |
+| `packages/core/` | 零依赖领域核心：6 维度模型、跨平台路径归一化、SN 校验、双模式匹配 |
+| `apps/local-hub/` | 本地单机应用：Node.js 24 `node:sqlite` 服务端与 React＋Vite 前端 |
+| `scripts/` | Mac（`start-mac.command`）与 Windows（`start-windows.bat`）双击启动脚本 |
+| `docs/architecture.md` | 个人 MVP 现行产品与架构设计 |
+| `docs/archive/` | 历史妙搭方案留档（完整代码保存在 `archive/miaoda-v0` 分支） |
 
-项目统一使用 Node.js 24，`.nvmrc` 可供 nvm 选择版本。首次安装使用：
+## 快速开始
+
+需要 **Node.js 24**（内置 `node:sqlite`，无需额外编译环境）：
 
 ```bash
 nvm use
-npm run bootstrap
-```
-
-`program-hub-app/` 保持为独立妙搭工程，不加入根 npm workspace。根安装入口会跳过官方工程的 Git hook 安装，避免修改 ProgramHub 根仓库配置。
-
-统一检查入口：
-
-```bash
-npm run typecheck
-npm run lint
-npm test
-npm run build
+npm install
 npm run check
+npm run start
 ```
 
-公司飞书账号已通过 `lark-cli` 授权时，可启动妙搭本地开发环境：
+启动后浏览器访问 `http://127.0.0.1:4310`。也可直接双击 `scripts/start-mac.command`（Mac）或 `scripts/start-windows.bat`（Windows）。
 
-```bash
-npm --prefix program-hub-app run dev:local
-```
+常用环境变量（均可选）：
 
-该命令会临时拉取被 `.gitignore` 排除的 `.env.local`。停止开发后不应提交该文件。本地页面验证不等于 Windows 飞书工作台验收；应用发布、正式可见范围和线上部署不属于当前已完成阶段。
-
-验证发布工具配置时，从 `.env.example` 取得变量并通过进程环境传入：
-
-```bash
-npm run publisher:check
-```
-
-命令只输出非敏感配置摘要。真实发布凭据必须存入操作系统凭据库，不能写入 `.env` 或仓库。
+- `PROGRAM_HUB_PORT`：本地监听端口，默认 `4310`。
+- `PROGRAM_HUB_DB_PATH`：本地 SQLite 文件路径，默认 `~/.program-hub/data.sqlite`。
 
 ## 文档入口
 
 - [项目规范](AGENTS.md)
 - [产品与架构设计](docs/architecture.md)
-- [技术设计](docs/technical-design.md)
-- [程序文件命名协议](docs/naming-protocol.md)
-- [验收记录](docs/acceptance-report.md)
-- [用户手册](docs/user-guide.md)
-- [管理员手册](docs/admin-guide.md)
-- [本地发布操作手册](docs/publish-operations.md)
-- [部署与恢复手册](docs/deployment-runbook.md)
-- [Goal 施工清单](goals/20260922-1257-program-center-v1.md)
 - [项目进度](ROADMAP.md)
