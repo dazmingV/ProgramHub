@@ -8,7 +8,7 @@ type Props = { hub: Hub; close: () => void };
 
 export function Review({ id, hub, close }: Props & { id: string }) {
   const { data, error } = useQuery<ProgramRecord>(programPath(id));
-  if (!data) return <Modal drawer title="程序核对" close={close}>
+  if (!data) return <Modal drawer title="程序详情" close={close}>
     <div className="modal-body">{error ? <Feedback error={error} /> : "正在读取程序…"}</div></Modal>;
   return <Details initial={data} hub={hub} close={close} />;
 }
@@ -17,14 +17,12 @@ function Details({ initial, hub, close }: Props & { initial: ProgramRecord }) {
   const [program, setProgram] = useState(initial);
   const [config, setConfig] = useState(program.config);
   const [notes, setNotes] = useState(program.notes);
-  const [checked, setChecked] = useState(program.verifyStatus === "verified");
   const [editor, setEditor] = useState<Editor>();
   const [mode, setMode] = useState<"export" | "record">();
   const action = useAction();
   const route = programPath(program.id);
   const missing = program.availability === "missing";
-  const dirty = JSON.stringify(config) !== JSON.stringify(program.config) || notes !== program.notes ||
-    checked !== (program.verifyStatus === "verified");
+  const dirty = JSON.stringify(config) !== JSON.stringify(program.config) || notes !== program.notes;
   function change(patch: Partial<ProgramConfig>) {
     action.clear();
     setConfig((prev) => ({ ...prev, ...patch }));
@@ -36,19 +34,19 @@ function Details({ initial, hub, close }: Props & { initial: ProgramRecord }) {
     setEditor(undefined);
   }
   const save = () => action.run(async () => {
-    const result = await request<ProgramRecord>(route, "PUT", { config, notes, verifyStatus: checked ? "verified" : "auto" });
+    const result = await request<ProgramRecord>(route, "PUT", { config, notes });
     setProgram(result);
     setConfig(result.config);
     hub.refresh();
-    return "核对信息已保存。";
+    return "修改已保存。";
   });
   const reveal = () => action.run(async () => {
     await request(route + "/reveal", "POST", { record: true });
     return "已在文件管理器中定位并记录取用。";
   });
-  const dismiss = () => { if (!dirty || window.confirm("放弃尚未保存的核对修改？")) close(); };
+  const dismiss = () => { if (!dirty || window.confirm("放弃尚未保存的修改？")) close(); };
 
-  return <Modal drawer title="程序核对" close={dismiss} busy={action.pending}>
+  return <Modal drawer title="程序详情" close={dismiss} busy={action.pending}>
     <div className="modal-body stack">
       <section className="source">
         <strong>{program.displayName}</strong><p className="path">{program.relativePath}</p>
@@ -64,13 +62,9 @@ function Details({ initial, hub, close }: Props & { initial: ProgramRecord }) {
           <small>（多选）</small></div>
           <Tags terms={hub.terms} field={field} values={config[field]} onChange={(values) => change({ [field]: values })} />
         </div>)}
-        <label>程序备注<textarea rows={2} placeholder="记录现场配置、特殊要求或核对说明" value={notes}
+        <label>程序备注<textarea rows={2} placeholder="记录现场配置或特殊要求" value={notes}
           onChange={(e) => { action.clear(); setNotes(e.target.value); }} /></label>
-        <div className="between">
-          <label className="check"><input type="checkbox" checked={checked}
-            onChange={(e) => { action.clear(); setChecked(e.target.checked); }} />已核对</label>
-          <button disabled={!dirty} className="primary" onClick={save}><Icon name="check" />保存核对</button>
-        </div>
+        <button disabled={!dirty} className="primary save-changes" onClick={save}><Icon name="check" />保存修改</button>
       </fieldset>
     </div>
     <Feedback {...action} />

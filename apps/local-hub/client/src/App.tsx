@@ -19,6 +19,7 @@ export function App() {
   const terms = useQuery<DictionaryTerm[]>("dictionaries", revision);
   const termMap = useMemo(() => new Map(terms.data?.map((t) => [t.id, t])), [terms.data]);
   const health = useQuery<Health>("health", revision);
+  const stats = health.data?.stats;
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [lastScan, setLastScan] = useState<Scan | null>(null);
   const action = useAction();
@@ -42,12 +43,12 @@ export function App() {
       <nav aria-label="主导航">{(Object.keys(pages) as Page[]).map((key) =>
         <button key={key} aria-current={page === key ? "page" : undefined} onClick={() => navigate(key)}>
           <Icon name={pages[key][0]} />{pages[key][1]}</button>)}</nav>
-      <div className="counts">可用 <strong>{health.data?.stats.availablePrograms ?? "--"}</strong>
-        <i />待核对 <strong>{health.data?.stats.pendingVerifyPrograms ?? "--"}</strong></div>
+      <div className="counts">{stats?.availablePrograms === undefined ? "程序总数" : "可用程序"}
+        <strong>{stats?.availablePrograms ?? stats?.programs ?? "--"}</strong></div>
       <button className="primary" disabled={!hub || action.pending || settingsDirty} onClick={() => scan()}>
         <Icon name="scan" />{action.pending ? "扫描中…" : "立即扫描"}</button>
     </div></header>
-    <main className="wrap">
+    <main className={"wrap page-" + page}>
       <Feedback {...action} />
       {error ? <div className="card pad"><p role="alert">{error}</p><button onClick={refresh}>重试连接</button></div>
         : !hub ? <p role="status">正在连接本地服务…</p>

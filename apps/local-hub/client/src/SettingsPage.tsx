@@ -123,7 +123,7 @@ function Dictionary({ hub }: { hub: Hub }) {
           <Icon name="plus" />新增词项</button>
       </div>
     </div>
-    <small>导入词典时自动补标。修改词项后可重新初筛，只补充本地待核对程序的缺失标签。</small>
+    <small>导入词典时自动补标。修改词项后可重新初筛，补充缺失标签，保留已有标签。</small>
     <Feedback {...action} />
     <div className="term-list">
       {items.map((term) => <div key={term.id} className="term-row">
@@ -180,7 +180,7 @@ function Snapshot({ hub }: { hub: Hub }) {
       <input aria-label="选择 JSON 快照" type="file" accept=".json,application/json"
         onChange={(e) => { action.clear(); setMode(""); setFile(e.target.files?.[0]); }} />
       <select aria-label="导入模式" value={mode} onChange={(e) => setMode(e.target.value)}>
-        <option value="">请选择导入模式</option><option value="merge">合并，优先保留本机已核对配置</option>
+        <option value="">请选择导入模式</option><option value="merge">合并到本机程序库</option>
         <option value="replace">覆盖，替换本机数据</option></select>
       <button disabled={!file || !mode} onClick={upload}>{action.pending ? "处理中…" : "导入 JSON 快照"}</button>
     </fieldset>
