@@ -2,7 +2,9 @@
 
 面向个人使用的本地单机汇川 PLC 程序管理工具，支持 Mac 与 Windows 双平台运行。它对本地 SVN 工作副本执行**严格只读扫描**，解决真实目录中大量自由命名工程文件夹难以按配置查找、核对和干净打包发给现场的问题。
 
-## 核心能力（个人 MVP 规划）
+首次使用请看[使用手册](docs/user-guide.md)。先在「词典与设置」保存本机目录、导入常用词典，再执行首次扫描。
+
+## 核心能力
 
 - **只读扫描**：自动识别含 `.hcp` 的汇川工程文件夹（命中即停下钻，自然过滤 `BackUP/` 与 `Simulator/`）及程序 `.zip`，支持配置忽略纯资料目录，绝不改动 SVN 原始文件。
 - **6 维度标签管理**：拆分 **PLC 型号、设备系列、管数、客户、功能标签（多选）、模块标签（多选）**，扫描时按路径与名称自动初筛提取，支持界面手工核对、修正与备注。
@@ -31,6 +33,8 @@ npm run check
 npm run start
 ```
 
+更新代码后请重新运行 `npm run build` 或 `npm run check`，双击脚本会复用已有构建。
+
 启动后浏览器访问 `http://127.0.0.1:4310`。也可直接双击 `scripts/start-mac.command`（Mac）或 `scripts/start-windows.bat`（Windows）。
 
 常用环境变量（均可选）：
@@ -40,6 +44,7 @@ npm run start
 
 ## 文档入口
 
+- [使用手册](docs/user-guide.md)
 - [项目规范](AGENTS.md)
 - [产品与架构设计](docs/architecture.md)
 - [项目进度](ROADMAP.md)

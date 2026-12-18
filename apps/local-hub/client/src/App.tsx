@@ -1,72 +1,57 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import type { DictionaryTerm, LocalHubSettings, ProgramRecord } from "@program-hub/core";
+import { request, useAction, useQuery, type Scan } from "./api";
+import { Feedback, Icon } from "./ui";
+import { ProgramsPage } from "./ProgramsPage";
+import { SettingsPage } from "./SettingsPage";
+import { RecordsPage } from "./RecordsPage";
 
-interface HealthResponse {
-  status: string;
-  version: string;
-  nodeVersion: string;
-  dbPath: string;
-  stats: {
-    dictionaryTerms: number;
-    programs: number;
-    programTags: number;
-    exportRecords: number;
-  };
-}
+const pages = {
+  programs: ["grid", "程序库"], settings: ["settings", "词典与设置"], records: ["history", "SN 取用记录"],
+} as const;
+type Page = keyof typeof pages;
 
 export function App() {
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    fetch("/api/health")
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return (await res.json()) as HealthResponse;
-      })
-      .then((data) => {
-        if (active) setHealth(data);
-      })
-      .catch((cause: unknown) => {
-        if (active) setError(cause instanceof Error ? cause.message : "连接本地服务失败");
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  return (
-    <main className="shell">
-      <header className="hero">
-        <span className="badge">本地单机 MVP · 骨架就绪</span>
-        <h1>程序中心</h1>
-        <p className="subtitle">只读扫描本地 SVN 汇川程序目录，支持 6 维度标签核对、双模式匹配与干净打包导出。</p>
-      </header>
-
-      <section className="card">
-        <h2>本地运行状态</h2>
-        {error !== null && <p className="error">服务检查失败：{error}</p>}
-        {error === null && health === null && <p className="muted">正在检查本地 SQLite 服务…</p>}
-        {health !== null && (
-          <dl className="status-grid">
-            <div>
-              <dt>服务版本</dt>
-              <dd>v{health.version}（Node {health.nodeVersion}）</dd>
-            </div>
-            <div>
-              <dt>本地数据库</dt>
-              <dd className="mono">{health.dbPath}</dd>
-            </div>
-            <div>
-              <dt>当前记录</dt>
-              <dd>
-                词项 {health.stats.dictionaryTerms} · 程序 {health.stats.programs} · 取用记录{" "}
-                {health.stats.exportRecords}
-              </dd>
-            </div>
-          </dl>
-        )}
-      </section>
+  const [page, setPage] = useState<Page>("programs");
+  const [revision, setRevision] = useState(0);
+  const refresh = () => setRevision((n) => n + 1);
+  const settings = useQuery<LocalHubSettings>("settings", revision);
+  const terms = useQuery<DictionaryTerm[]>("dictionaries", revision);
+  const programs = useQuery<ProgramRecord[]>("programs", revision);
+  const [settingsDirty, setSettingsDirty] = useState(false);
+  const [lastScan, setLastScan] = useState<Scan | null>(null);
+  const action = useAction();
+  const navigate = (next: Page) => { action.clear(); setPage(next); window.scrollTo(0, 0); };
+  const configure = () => navigate("settings");
+  const scan = () => action.run(async () => {
+    if (!settings.data?.svnRootPath) { configure(); throw new Error("请先填写并保存 SVN 根目录。"); }
+    const result = await request<Scan>("scan", "POST");
+    setLastScan(result);
+    refresh();
+    if (page !== "settings") return "扫描完成，可用 " + result.totalAvailable + " 个，新增 " + result.added + " 个，缺失 " + result.missing + " 个。";
+  });
+  const error = settings.error || terms.error || programs.error;
+  const hub = settings.data && terms.data && {
+    settings: settings.data, terms: terms.data, revision, refresh, scan,
+    scanning: action.pending, lastScan, configure, setSettingsDirty, resetScan: () => setLastScan(null),
+  };
+  return <>
+    <header className="top"><div className="wrap top-inner">
+      <div className="brand"><span><Icon name="layers" size={24} /></span>程序中心</div>
+      <nav aria-label="主导航">{(Object.keys(pages) as Page[]).map((key) =>
+        <button key={key} aria-current={page === key ? "page" : undefined} onClick={() => navigate(key)}>
+          <Icon name={pages[key][0]} />{pages[key][1]}</button>)}</nav>
+      <div className="counts">可用 <strong>{programs.data?.length ?? "--"}</strong>
+        <i />待核对 <strong>{programs.data?.filter((p) => p.verifyStatus === "auto").length ?? "--"}</strong></div>
+      <button className="primary" disabled={!hub || action.pending || settingsDirty} onClick={scan}>
+        <Icon name="scan" />{action.pending ? "扫描中…" : "立即扫描"}</button>
+    </div></header>
+    <main className="wrap">
+      <Feedback {...action} />
+      {error ? <div className="card pad"><p role="alert">{error}</p><button onClick={refresh}>重试连接</button></div>
+        : !hub ? <p role="status">正在连接本地服务…</p>
+        : page === "settings" ? <SettingsPage hub={hub} />
+        : page === "records" ? <RecordsPage hub={hub} /> : <ProgramsPage hub={hub} />}
     </main>
-  );
+  </>;
 }

@@ -1,0 +1,135 @@
+import { useState } from "react";
+import type { DictionaryTerm, ExportRecord, ProgramConfig, ProgramRecord } from "@program-hub/core";
+import { programPath, recordLocation, request, useAction, useQuery, type ExportResult, type Hub } from "./api";
+import { bytes, Feedback, Icon, kinds, labels, Modal, multiples, singles, Tags, TermSelect, time } from "./ui";
+import { TermEditor, type Editor } from "./TermEditor";
+
+type Props = { hub: Hub; close: () => void };
+
+export function Review({ id, hub, close }: Props & { id: string }) {
+  const { data, error } = useQuery<ProgramRecord>(programPath(id));
+  if (!data) return <Modal drawer title="程序核对" close={close}>
+    <div className="modal-body">{error ? <Feedback error={error} /> : "正在读取程序…"}</div></Modal>;
+  return <Details initial={data} hub={hub} close={close} />;
+}
+
+function Details({ initial, hub, close }: Props & { initial: ProgramRecord }) {
+  const [program, setProgram] = useState(initial);
+  const [config, setConfig] = useState(program.config);
+  const [notes, setNotes] = useState(program.notes);
+  const [checked, setChecked] = useState(program.verifyStatus === "verified");
+  const [editor, setEditor] = useState<Editor>();
+  const [mode, setMode] = useState<"export" | "record">();
+  const action = useAction();
+  const route = programPath(program.id);
+  const missing = program.availability === "missing";
+  const dirty = JSON.stringify(config) !== JSON.stringify(program.config) || notes !== program.notes ||
+    checked !== (program.verifyStatus === "verified");
+  function change(patch: Partial<ProgramConfig>) {
+    action.clear();
+    setConfig((prev) => ({ ...prev, ...patch }));
+  }
+  function saved(term: DictionaryTerm) {
+    for (const key of singles) if (kinds[key] === term.kind) change({ [key]: term.id });
+    for (const key of multiples) if (kinds[key] === term.kind) change({ [key]: [...config[key], term.id] });
+    hub.refresh();
+    setEditor(undefined);
+  }
+  const save = () => action.run(async () => {
+    const result = await request<ProgramRecord>(route, "PUT", { config, notes, verifyStatus: checked ? "verified" : "auto" });
+    setProgram(result);
+    setConfig(result.config);
+    hub.refresh();
+    return "核对信息已保存。";
+  });
+  const reveal = () => action.run(async () => {
+    await request(route + "/reveal", "POST", { record: true });
+    return "已在文件管理器中定位并记录取用。";
+  });
+  const dismiss = () => { if (!dirty || window.confirm("放弃尚未保存的核对修改？")) close(); };
+
+  return <Modal drawer title="程序核对" close={dismiss} busy={action.pending}>
+    <div className="modal-body stack">
+      <section className="source">
+        <strong>{program.displayName}</strong><p className="path">{program.relativePath}</p>
+        <small>{missing && "本地缺失 · "}{time(program.sourceUpdatedAt)} · {program.fileCount} 个文件 · {bytes(program.sizeBytes)}</small>
+      </section>
+      <div className="between"><h2>配置标签</h2>
+        <button className="link" onClick={() => { action.clear(); setEditor({ mode: "create", kind: "customer" }); }}>
+          <Icon name="plus" />新增词项</button></div>
+      <fieldset disabled={action.pending} className="stack">
+        <div className="pair">{singles.map((field) => <TermSelect key={field} field={field} terms={hub.terms}
+          value={config[field]} placeholder="未标注" onChange={(value) => change({ [field]: value || null })} />)}</div>
+        {multiples.map((field) => <div key={field}><div className="label">{labels[kinds[field]]}
+          <small>（多选）</small></div>
+          <Tags terms={hub.terms} field={field} values={config[field]} onChange={(values) => change({ [field]: values })} />
+        </div>)}
+        <label>程序备注<textarea rows={2} placeholder="记录现场配置、特殊要求或核对说明" value={notes}
+          onChange={(e) => { action.clear(); setNotes(e.target.value); }} /></label>
+        <div className="between">
+          <label className="check"><input type="checkbox" checked={checked}
+            onChange={(e) => { action.clear(); setChecked(e.target.checked); }} />已核对</label>
+          <button disabled={!dirty} className="primary" onClick={save}><Icon name="check" />保存核对</button>
+        </div>
+      </fieldset>
+    </div>
+    <Feedback {...action} />
+    {dirty && <small className="save-hint">请先保存修改，再定位、记录或导出。</small>}
+    <div className="modal-foot">
+      <button disabled={missing || dirty || action.pending} onClick={reveal}><Icon name="folder" />一键定位</button>
+      <button disabled={dirty || action.pending} onClick={() => { action.clear(); setMode("record"); }}>仅记录取用</button>
+      <button disabled={missing || dirty || action.pending} className="primary"
+        onClick={() => { action.clear(); setMode("export"); }}><Icon name="export" />打包导出</button>
+    </div>
+    {editor && <TermEditor editor={editor} saved={saved} close={() => setEditor(undefined)} />}
+    {mode && <Issue program={program} hub={hub} exporting={mode === "export"} close={() => setMode(undefined)} />}
+  </Modal>;
+}
+
+function Issue({ program, hub, exporting, close }: Props & { program: ProgramRecord; exporting: boolean }) {
+  const [sn, setSn] = useState("");
+  const [notes, setNotes] = useState("");
+  const [clean, setClean] = useState(hub.settings.defaultCleanExport);
+  const [result, setResult] = useState<ExportResult>();
+  const [record, setRecord] = useState<ExportRecord>();
+  const action = useAction();
+  const submit = () => action.run(async () => {
+    const details = { serialNumber: sn, notes };
+    if (exporting) {
+      setResult(await request<ExportResult>(programPath(program.id) + "/export", "POST", { ...details, cleanMode: clean }));
+    } else {
+      setRecord(await request<ExportRecord>("records", "POST", { ...details, programId: program.id }));
+    }
+  });
+  return <Modal title={result ? "导出成功" : record ? "已记录取用" : exporting ? "打包导出" : "仅记录取用"}
+    busy={action.pending} close={close}>
+    <div className="modal-body stack">
+      <strong>{program.displayName}</strong>
+      {result ? <>
+        <div className="comparison">
+          <div>处理前<strong>{result.before.fileCount} 个文件 · {bytes(result.before.sizeBytes)}</strong></div>
+          <Icon name="arrow" />
+          <div>处理后<strong>{result.after.fileCount} 个文件 · {bytes(result.after.sizeBytes)}</strong></div>
+        </div>
+        <div>导出文件 · {bytes(result.archiveBytes)}<p className="path">{result.exportPath}</p></div>
+        <button disabled={action.pending} onClick={() => action.run(async () => {
+          await recordLocation(result.record.id);
+          return "已定位导出文件。";
+        })}><Icon name="folder" />在文件管理器中查看导出文件</button>
+      </> : record ? <p>设备 SN {record.serialNumber ?? "--"}，可前往「SN 取用记录」查看。</p> :
+        <fieldset className="stack" disabled={action.pending}>
+          {exporting && (program.kind === "zip_file" ? <p>将无损复制原 ZIP 文件。</p> :
+            <div><label className="check"><input type="checkbox" checked={clean} onChange={(e) => setClean(e.target.checked)} />
+              干净打包</label><small>按设置剔除 BackUP、Simulator、.tmp、.datBAK 等冗余文件。取消勾选可原样打包。</small></div>)}
+          <label>设备 SN<input placeholder="选填" value={sn} onChange={(e) => setSn(e.target.value)} /></label>
+          <label>发放备注<textarea rows={3} placeholder="选填" value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
+        </fieldset>}
+      <Feedback {...action} />
+    </div>
+    <div className="modal-foot">
+      <button disabled={action.pending} onClick={close}>{result || record ? "完成" : "取消"}</button>
+      {!result && !record && <button className="primary" disabled={action.pending} onClick={submit}>
+        {action.pending ? "提交中…" : exporting ? "确认导出" : "确认记录"}</button>}
+    </div>
+  </Modal>;
+}

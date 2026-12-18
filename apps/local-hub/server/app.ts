@@ -2,6 +2,14 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, resolve, sep } from "node:path";
 
+import {
+  filterPrograms, matchProgramsStrict, type FlexibleFilterQuery, type StrictMatchQuery,
+} from "@program-hub/core";
+import { exportProgram, revealExportRecord, revealProgram } from "./exporter.js";
+import { actions, Repository, type RecordQuery } from "./repository.js";
+import { scanPrograms } from "./scanner.js";
+import { exportSnapshot, importSnapshot } from "./snapshot.js";
+import { bool, check, HubError, name, object, oneOf, serial, string, strings } from "./validation.js";
 import { getDatabaseStats, type LocalHubDatabase } from "./db.js";
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -47,37 +55,150 @@ const tryServeStatic = (reqPath: string, staticDir: string, res: ServerResponse)
 export interface LocalHubServerOptions {
   readonly db: LocalHubDatabase;
   readonly staticDir?: string;
+  readonly revealFile?: Parameters<typeof revealExportRecord>[2];
+  readonly reveal?: typeof revealProgram;
+}
+
+async function readBody(req: IncomingMessage) {
+  const limit = 20 * 1024 * 1024;
+  const chunks: Buffer[] = [];
+  let length = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    length += chunk.length;
+    if (length > limit) {
+      req.resume();
+      throw new HubError(400, "请求体超过 20 MB。");
+    }
+    chunks.push(chunk);
+  }
+  if (!length) return {};
+  try {
+    return object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))));
+  } catch {
+    throw new HubError(400, "请求体必须是有效的 JSON 对象。");
+  }
+}
+
+const sorts = ["updated_desc", "name_asc", "verified_first"] as const;
+function flexibleQuery(input: URLSearchParams): FlexibleFilterQuery {
+  const params = new URLSearchParams([...input].filter(([, value]) => value !== ""));
+  const tags = (key: string) => params.getAll(key).flatMap((s) => s.split(",")).map((s) => s.trim()).filter(Boolean);
+  return {
+    ...Object.fromEntries(["keyword", "plcModelId", "machineSeriesId", "tubeCountId", "customerId"]
+      .filter((key) => params.has(key)).map((key) => [key, string(params.get(key))])),
+    ...(params.has("customerScope") ? { customerScope: oneOf(params.get("customerScope"),
+      ["all", "common_only", "common_and_selected", "selected_only"]) } : {}),
+    ...(params.has("verifyStatus") ? { verifyStatus: oneOf(params.get("verifyStatus"), ["auto", "verified"]) } : {}),
+    featureIds: tags("featureIds"), moduleIds: tags("moduleIds"),
+    includeMissing: ["1", "true"].includes(oneOf(params.get("includeMissing") ?? "false", ["1", "0", "true", "false"])),
+    sort: oneOf(params.get("sort") ?? "updated_desc", sorts),
+  };
+}
+
+function strictQuery(body: Record<string, unknown>): StrictMatchQuery {
+  const optionalId = (value: unknown) => value == null ? undefined : string(value);
+  return {
+    plcModelId: optionalId(body.plcModelId), machineSeriesId: optionalId(body.machineSeriesId),
+    tubeCountId: optionalId(body.tubeCountId), selectedCustomerId: optionalId(body.selectedCustomerId) ?? null,
+    featureIds: body.featureIds === undefined ? undefined : strings(body.featureIds),
+    moduleIds: body.moduleIds === undefined ? undefined : strings(body.moduleIds),
+    includeAutoVerified: body.includeAutoVerified === undefined ? true : bool(body.includeAutoVerified),
+    sort: oneOf(body.sort === undefined ? "updated_desc" : body.sort, sorts),
+  };
+}
+
+function recordQuery(input: URLSearchParams): RecordQuery {
+  const params = new URLSearchParams([...input].filter(([, value]) => value !== ""));
+  return {
+    ...Object.fromEntries(["keyword", "serialNumber", "from", "to"].filter((key) => params.has(key))
+      .map((key) => [key, string(params.get(key))])),
+    ...(params.has("action") ? { action: oneOf(params.get("action"), actions) } : {}),
+  };
+}
+
+async function route(req: IncomingMessage, url: URL, options: LocalHubServerOptions) {
+  const host = req.headers.host ?? "";
+  check(/^(127\.0\.0\.1|localhost)(:\d+)?$/iu.test(host), "仅允许本机访问。");
+  check(!req.headers.origin || req.headers.origin === "http://" + host, "禁止跨来源请求。");
+  const { db } = options;
+  const repo = new Repository(db);
+  const { pathname, searchParams } = url;
+  const body = req.method === "GET" ? {} : await readBody(req);
+  switch (req.method + " " + pathname) {
+    case "GET /api/health":
+      return { status: "ok", version: "0.2.0", nodeVersion: process.version,
+        dbPath: db.path, stats: getDatabaseStats(db) };
+    case "GET /api/settings": return repo.getSettings();
+    case "PUT /api/settings": return repo.updateSettings(body);
+    case "POST /api/scan": {
+      const { entries, ...stats } = scanPrograms(repo.getSettings());
+      return { ...repo.applyScanResults(entries), ...stats, ignored: stats.skippedIgnoredDirs };
+    }
+    case "GET /api/dictionaries": return repo.listDictionaryTerms();
+    case "POST /api/dictionaries": return repo.createDictionaryTerm(body);
+    case "POST /api/dictionaries/seed": return repo.seedDefaultDictionaryTerms();
+    case "GET /api/programs": {
+      const terms = repo.listDictionaryTerms();
+      return filterPrograms(repo.listPrograms(), { ...flexibleQuery(searchParams),
+        termNames: Object.fromEntries(terms.map((term) => [term.id, term.canonicalName])) });
+    }
+    case "POST /api/programs/match": return matchProgramsStrict(repo.listPrograms(), strictQuery(body));
+    case "GET /api/records": return repo.listExportRecords(recordQuery(searchParams));
+    case "POST /api/records":
+      if (body.action !== undefined) oneOf(body.action, ["record_only"]);
+      return repo.createExportRecord({ programId: name(body.programId),
+        serialNumber: serial(body.serialNumber), notes: string(body.notes ?? "") });
+    case "GET /api/snapshot/export": return exportSnapshot(db);
+    case "POST /api/snapshot/import":
+      return importSnapshot(db, body.snapshot, oneOf(body.mode, ["merge", "replace"]));
+  }
+
+  const match = /^\/api\/(dictionaries|programs|records)\/([^/]+)(?:\/(export|reveal))?$/u.exec(pathname);
+  if (match?.[2]) {
+    const id = decodeURIComponent(match[2]);
+    const action = match[3];
+    if (match[1] === "records" && action === "reveal" && req.method === "POST") {
+      return revealExportRecord(repo.getSettings(), repo.getExportRecordById(id), options.revealFile);
+    }
+    if (match[1] === "dictionaries" && !action) {
+      if (req.method === "PUT") return repo.updateDictionaryTerm(id, body);
+      if (req.method === "DELETE") return repo.deleteDictionaryTerm(id);
+    }
+    if (match[1] === "programs") {
+      if (!action && req.method === "GET") return repo.getProgramById(id);
+      if (!action && req.method === "PUT") return repo.updateProgramConfig(id, body);
+      if (action && req.method === "POST") {
+        const program = repo.getProgramById(id);
+        const settings = repo.getSettings();
+        const details = { serialNumber: serial(body.serialNumber), notes: string(body.notes ?? "") };
+        if (action === "export") {
+          return exportProgram(settings, program, { repository: repo, ...details,
+            cleanMode: body.cleanMode === undefined ? settings.defaultCleanExport : bool(body.cleanMode) });
+        }
+        const record = body.record === undefined ? false : bool(body.record);
+        const result = await (options.reveal ?? revealProgram)(settings, program);
+        if (!record) return result;
+        return { ...result, record: repo.createExportRecord({ programId: id, action: "reveal", ...details }) };
+      }
+    }
+  }
+  throw new HubError(404, "接口不存在。");
 }
 
 export const createLocalHubServer = (options: LocalHubServerOptions): Server => {
-  return createServer((req: IncomingMessage, res: ServerResponse) => {
+  return createServer(async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
-
-      if (req.method === "GET" && url.pathname === "/api/health") {
-        sendJson(res, 200, {
-          status: "ok",
-          version: "0.2.0",
-          nodeVersion: process.version,
-          dbPath: options.db.path,
-          stats: getDatabaseStats(options.db),
-        });
-        return;
-      }
-
       if (url.pathname.startsWith("/api/")) {
-        sendJson(res, 404, { error: "接口不存在" });
+        sendJson(res, 200, await route(req, url, options));
         return;
       }
-
-      if (req.method === "GET" && options.staticDir !== undefined) {
-        if (tryServeStatic(url.pathname, options.staticDir, res)) return;
-      }
-
-      res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
-      res.end("Not Found");
-    } catch {
-      sendJson(res, 500, { error: "本地服务内部错误" });
+      if (req.method === "GET" && options.staticDir && tryServeStatic(url.pathname, options.staticDir, res)) return;
+      sendJson(res, 404, { error: "页面不存在。" });
+    } catch (error) {
+      if (error instanceof HubError) sendJson(res, error.status, { error: error.message });
+      else if (error instanceof URIError) sendJson(res, 400, { error: "路径编码不合法。" });
+      else sendJson(res, 500, { error: "本地服务内部错误。" });
     }
   });
 };
