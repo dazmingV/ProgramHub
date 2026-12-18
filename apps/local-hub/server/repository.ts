@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   COMMON_CUSTOMER_ID, DEFAULT_DICTIONARY_SEEDS, DIMENSION_KINDS, compareCodePoint,
-  extractProgramConfig, inferCustomerName, uniqueSorted, type CustomerFolderRule, type DictionaryTerm, type DimensionKind,
+  extractProgramConfig, inferCustomerName, uniqueSorted, type DictionaryTerm, type DimensionKind,
   type ExportAction, type ExportRecord, type LocalHubSettings, type ProgramConfig, type ProgramRecord,
 } from "@program-hub/core";
 import { DEFAULT_SETTINGS, type LocalHubDatabase } from "./db.js";
@@ -17,14 +17,6 @@ const now = () => new Date().toISOString();
 const legacyDates = new WeakMap<LocalHubDatabase, boolean>();
 const unicodeSerials = new WeakMap<LocalHubDatabase, boolean>();
 const nullableId = (id: unknown) => id === null ? null : name(id);
-
-export function parseCustomerFolderRules(input: unknown): CustomerFolderRule[] {
-  check(Array.isArray(input), "客户文件夹规则必须是数组。");
-  return input.map((item) => {
-    const rule = object(item);
-    return { pattern: name(rule.pattern), customerId: name(rule.customerId), enabled: bool(rule.enabled) };
-  });
-}
 export const actions = ["reveal", "export_zip", "record_only"] as const;
 
 export function parseConfig(input: unknown): ProgramConfig {
@@ -105,7 +97,8 @@ export class Repository {
   }
 
   getSettings(): LocalHubSettings {
-    const rows = this.sql.prepare("SELECT key, value FROM settings WHERE key <> 'scanCache'").all();
+    const rows = this.sql.prepare("SELECT key, value FROM settings").all()
+      .filter((r) => Object.hasOwn(DEFAULT_SETTINGS, String(r.key)));
     return { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map((r) =>
       [r.key, JSON.parse(String(r.value))])) };
   }
@@ -120,14 +113,7 @@ export class Repository {
       ignoredDirs: uniqueSorted(strings(values.ignoredDirs).map(relativeKey)),
       defaultCleanExport: bool(values.defaultCleanExport),
       cleanExcludePatterns: strings(values.cleanExcludePatterns),
-      customerFolderRules: parseCustomerFolderRules(values.customerFolderRules),
     };
-    const termKinds = new Map(this.sql.prepare("SELECT id, kind FROM dictionary_terms").all()
-      .map((row) => [String(row.id), String(row.kind)]));
-    termKinds.set(COMMON_CUSTOMER_ID, "customer");
-    for (const rule of settings.customerFolderRules) {
-      check(termKinds.get(rule.customerId) === "customer", "客户文件夹规则只能关联客户词项。");
-    }
     const update = this.sql.prepare("UPDATE settings SET value=?, updated_at=? WHERE key=?");
     const save = () => {
       for (const [key, value] of Object.entries(settings)) {
@@ -209,17 +195,15 @@ export class Repository {
   // 先收集独立的客户名，再用同一份词典匹配整批路径，结果不依赖扫描顺序。
   private programExtractor(paths: readonly string[]) {
     const terms = this.listDictionaryTerms();
-    const rules = this.getSettings().customerFolderRules;
     const customers = terms.filter((term) => term.kind === "customer");
     const reserved = new Set(customers.flatMap((term) => [term.canonicalName, ...term.aliases])
       .map((word) => word.toLowerCase()));
-    for (const rule of rules) reserved.add(rule.pattern.toLowerCase());
 
     const names = new Set<string>();
     for (const path of paths) {
       const candidate = inferCustomerName(path);
       if (!candidate || reserved.has(candidate.toLowerCase())) continue;
-      if (extractProgramConfig(path, customers, rules).customerId) continue;
+      if (extractProgramConfig(path, customers).customerId) continue;
       names.add(candidate);
       reserved.add(candidate.toLowerCase());
     }
@@ -229,7 +213,7 @@ export class Repository {
       terms.push(term);
     }
     return (path: string, customerOnly = false) =>
-      extractProgramConfig(path, customerOnly ? customers : terms, rules);
+      extractProgramConfig(path, customerOnly ? customers : terms);
   }
 
   // 与词典导入共用同一事务。只补空字段和缺少的关联，不重写原有标签或扫描时间。

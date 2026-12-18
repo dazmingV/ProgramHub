@@ -35,34 +35,6 @@ it("normalizes NFC, ignores disabled terms and breaks ties deterministically", (
   assert.equal(extract("Easy-522/3-6t", seeds).plcModelId, "plc_easy522");
 });
 
-it("matches customer folder rules by directory segment and prefers the longest pattern", () => {
-  const base = seeds.find((t) => t.kind === "customer")!;
-  const terms = [...seeds,
-    { ...base, id: "c1", canonicalName: "甲客户", aliases: [] },
-    { ...base, id: "c2", canonicalName: "乙客户", aliases: [] },
-    { ...base, id: "c3", canonicalName: "丙客户", aliases: [] },
-    { ...base, id: "c4", canonicalName: "丁客户", aliases: ["华峰"] }];
-  const rules = [
-    { pattern: "华峰", customerId: "c2", enabled: true },
-    { pattern: "江苏华峰", customerId: "c1", enabled: true },
-    { pattern: "停用客户", customerId: "c3", enabled: false },
-  ];
-  // 两个目录都命中规则时取最长模式。
-  assert.equal(extract("华峰/江苏华峰/a.hcp", terms, rules).customerId, "c1");
-  // 只匹配目录段完整名称，部分包含不算命中（回落到别名词典命中 c4）。
-  assert.equal(extract("Easy320/江苏华峰设备/a.hcp", terms, rules).customerId, "c4");
-  // 目录规则优先于词典别名：别名「华峰」命中 c4，但目录规则「华峰」指向 c2。
-  assert.equal(extract("华峰/a.hcp", terms, rules).customerId, "c2");
-  assert.equal(extract("华峰/a.hcp", terms, []).customerId, "c4");
-  // 停用规则不生效。
-  assert.equal(extract("停用客户/a.hcp", terms, rules).customerId, null);
-  // 工程目录自身那一级文件夹名也算目录段；ZIP 文件名不算。
-  assert.equal(extract("Easy320/江苏华峰", terms, rules).customerId, "c1");
-  assert.equal(extract("Easy320/江苏华峰.zip", terms, rules).customerId, "c4");
-  // 未提供规则时保持原行为。
-  assert.equal(extract("AIR/标准", terms).customerId, "customer_common");
-});
-
 it("infers customer folders or a name before the PLC model without requiring a dictionary entry", () => {
   assert.equal(inferCustomerName("Easy320/江苏华峰/江苏华峰easy320（UFH_1-2T）＋485阀"), "江苏华峰");
   assert.equal(inferCustomerName("Easy320/江苏华峰easy320（UFH_1-2T）＋485阀.zip"), "江苏华峰");

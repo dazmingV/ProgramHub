@@ -2,19 +2,17 @@ import {
   COMMON_CUSTOMER_ID, type ExportRecord, type ProgramConfig, type ProgramRecord, type SnapshotV1,
 } from "@program-hub/core";
 import { getDatabaseStats, type LocalHubDatabase } from "./db.js";
-import {
-  actions, parseConfig, parseCustomerFolderRules, parseTerm, Repository, validateDimensions,
-} from "./repository.js";
+import { actions, parseConfig, parseTerm, Repository, validateDimensions } from "./repository.js";
 import {
   bool, check, HubError, integer, name, object, oneOf, relativeKey, serial, string, strings, timestamp,
 } from "./validation.js";
 
 export function exportSnapshot(db: LocalHubDatabase): SnapshotV1 {
   const repo = new Repository(db);
-  const { ignoredDirs, defaultCleanExport, cleanExcludePatterns, customerFolderRules } = repo.getSettings();
+  const { ignoredDirs, defaultCleanExport, cleanExcludePatterns } = repo.getSettings();
   return {
     version: 1, exportedAt: new Date().toISOString(),
-    settings: { ignoredDirs, defaultCleanExport, cleanExcludePatterns, customerFolderRules },
+    settings: { ignoredDirs, defaultCleanExport, cleanExcludePatterns },
     dictionaryTerms: repo.listDictionaryTerms(), programs: repo.listPrograms(),
     exportRecords: repo.listExportRecords(),
   };
@@ -74,9 +72,6 @@ function parseSnapshot(input: unknown) {
       ignoredDirs: strings(settings.ignoredDirs).map(relativeKey),
       defaultCleanExport: bool(settings.defaultCleanExport),
       cleanExcludePatterns: strings(settings.cleanExcludePatterns),
-      // 旧版快照没有该字段，缺省为空规则列表。
-      customerFolderRules: settings.customerFolderRules === undefined
-        ? [] : parseCustomerFolderRules(settings.customerFolderRules),
     },
     dictionaryTerms, programs, exportRecords,
   };
@@ -107,13 +102,7 @@ export function importSnapshot(db: LocalHubDatabase, input: unknown, mode: "merg
       }
       termIds.set(term.id, local?.id ?? term.id);
     }
-    // 客户文件夹规则要等词项落库后再校验，并把客户 ID 换成本机主键。
-    repo.updateSettings({
-      ...snapshot.settings,
-      customerFolderRules: snapshot.settings.customerFolderRules.map((rule) => ({
-        ...rule, customerId: termIds.get(rule.customerId) ?? rule.customerId,
-      })),
-    });
+    repo.updateSettings(snapshot.settings);
 
     // 同名词项或同路径程序可能由两台机器独立创建，保留本机主键并同步改写关联。
     const mapId = (id: string) => termIds.get(id) ?? id;

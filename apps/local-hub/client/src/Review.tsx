@@ -51,7 +51,7 @@ function Details({ initial, hub, close }: Props & { initial: ProgramRecord }) {
     return "已在文件管理器中定位并记录取用。";
   });
   const customerCandidates = config.customerId === null
-    ? suggestCustomerCandidates(program.relativePath, hub.terms, hub.settings.customerFolderRules)
+    ? suggestCustomerCandidates(program.relativePath, hub.terms)
     : [];
   const adoptCustomer = (canonicalName: string) => action.run(async () => {
     const existing = hub.terms.find(

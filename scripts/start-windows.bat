@@ -33,4 +33,5 @@ if not exist "apps\local-hub\dist\server\index.js" (
 if "%PROGRAM_HUB_PORT%"=="" set "PROGRAM_HUB_PORT=4310"
 start "" "http://127.0.0.1:%PROGRAM_HUB_PORT%"
 call npm run start
+if errorlevel 1 pause
 endlocal

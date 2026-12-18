@@ -22,7 +22,6 @@ export const DEFAULT_SETTINGS: LocalHubSettings = {
   ignoredDirs: [],
   defaultCleanExport: true,
   cleanExcludePatterns: DEFAULT_CLEAN_EXCLUDE_PATTERNS,
-  customerFolderRules: [],
 };
 
 export interface LocalHubDatabase {
@@ -132,7 +131,6 @@ const seedDefaults = (sqlite: DatabaseSync): void => {
   upsertSetting.run("ignoredDirs", JSON.stringify(DEFAULT_SETTINGS.ignoredDirs), now);
   upsertSetting.run("defaultCleanExport", JSON.stringify(DEFAULT_SETTINGS.defaultCleanExport), now);
   upsertSetting.run("cleanExcludePatterns", JSON.stringify(DEFAULT_SETTINGS.cleanExcludePatterns), now);
-  upsertSetting.run("customerFolderRules", JSON.stringify(DEFAULT_SETTINGS.customerFolderRules), now);
 };
 
 export const openLocalDatabase = (dbPath: string = resolveDefaultDbPath()): LocalHubDatabase => {

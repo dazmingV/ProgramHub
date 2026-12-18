@@ -131,21 +131,12 @@ export interface StrictMatchResult {
   readonly items: readonly ProgramRecord[];
 }
 
-export interface CustomerFolderRule {
-  /** 文件夹名（目录段）的匹配文本，NFC、大小写不敏感。 */
-  readonly pattern: string;
-  /** 命中的客户词项 ID。 */
-  readonly customerId: string;
-  readonly enabled: boolean;
-}
-
 export interface LocalHubSettings {
   readonly svnRootPath: string;
   readonly exportRootPath: string;
   readonly ignoredDirs: readonly string[];
   readonly defaultCleanExport: boolean;
   readonly cleanExcludePatterns: readonly string[];
-  readonly customerFolderRules: readonly CustomerFolderRule[];
 }
 
 export interface SnapshotV1 {

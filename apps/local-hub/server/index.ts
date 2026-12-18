@@ -21,6 +21,16 @@ const shutdown = (): void => {
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
+server.on("error", (error: NodeJS.ErrnoException) => {
+  if (error.code === "EADDRINUSE") {
+    console.error(`启动失败：端口 ${port} 已被占用，请先关闭旧的程序中心进程，或设置 PROGRAM_HUB_PORT 更换端口。`);
+  } else {
+    console.error(`启动失败：${error.message}`);
+  }
+  db.close();
+  process.exit(1);
+});
+
 server.listen(port, host, () => {
   console.log(`ProgramHub 本地版已启动：http://${host}:${port}`);
   console.log(`本地数据库位置：${db.path}`);

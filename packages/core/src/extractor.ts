@@ -1,5 +1,5 @@
 import { compareCodePoint, uniqueSorted } from "./normalize.js";
-import type { CustomerFolderRule, DictionaryTerm, DimensionKind, ProgramConfig } from "./types.js";
+import type { DictionaryTerm, DimensionKind, ProgramConfig } from "./types.js";
 
 const fold = (text: string): string => text.normalize("NFC").toLowerCase();
 
@@ -48,10 +48,9 @@ const cleanCandidate = (raw: string, knownWords: ReadonlySet<string>): string | 
 export function suggestCustomerCandidates(
   relativePath: string,
   terms: readonly DictionaryTerm[],
-  customerFolderRules: readonly CustomerFolderRule[] = [],
 ): string[] {
   const normalized = relativePath.normalize("NFC").replace(/\.zip$/iu, "");
-  if (extractProgramConfig(relativePath, terms, customerFolderRules).customerId !== null) return [];
+  if (extractProgramConfig(relativePath, terms).customerId !== null) return [];
 
   const knownWords = new Set(
     terms
@@ -90,32 +89,9 @@ export function suggestCustomerCandidates(
     .map(([name]) => name);
 }
 
-// 目录段规则优先于词典别名：按目录文件夹名匹配，取最长模式；同长取排序靠前的词项。
-const matchCustomerFolder = (
-  relativePath: string, rules: readonly CustomerFolderRule[], terms: readonly DictionaryTerm[],
-): string | null => {
-  if (!rules.length) return null;
-  const segments = relativePath.split("/");
-  // 工程目录的前缀本身就是目录；ZIP 程序去掉末尾文件名，只保留目录段。
-  const dirs = (segments.at(-1)?.toLowerCase().endsWith(".zip") ? segments.slice(0, -1) : segments).map(fold);
-  const enabledCustomers = new Map(terms.filter((t) => t.kind === "customer" && t.enabled)
-    .map((t) => [t.id, t]));
-  let best: { id: string; length: number; order: number } | undefined;
-  for (const rule of rules) {
-    if (!rule.enabled) continue;
-    const term = enabledCustomers.get(rule.customerId);
-    const pattern = fold(rule.pattern.trim());
-    if (!term || !pattern || !dirs.some((dir) => dir === pattern)) continue;
-    const candidate = { id: term.id, length: [...pattern].length, order: term.sortOrder };
-    if (!best || candidate.length > best.length ||
-        (candidate.length === best.length && (candidate.order < best.order ||
-          (candidate.order === best.order && compareCodePoint(candidate.id, best.id) < 0)))) best = candidate;
-  }
-  return best?.id ?? null;
-};
-
 export const extractProgramConfig = (
-  relativePath: string, terms: readonly DictionaryTerm[], customerFolderRules: readonly CustomerFolderRule[] = [],
+  relativePath: string,
+  terms: readonly DictionaryTerm[],
 ): ProgramConfig => {
   const text = fold(relativePath);
   const hits = terms.flatMap((term) => {
@@ -128,9 +104,7 @@ export const extractProgramConfig = (
   hits.sort((a, b) => b.length - a.length || a.term.sortOrder - b.term.sortOrder ||
     compareCodePoint(a.term.id, b.term.id));
 
-  const id = (kind: DimensionKind) => hits.find(({ term }) => term.kind === kind)?.term.id ?? null;
-  const single = (kind: DimensionKind) => kind === "customer"
-    ? matchCustomerFolder(relativePath, customerFolderRules, terms) ?? id(kind) : id(kind);
+  const single = (kind: DimensionKind) => hits.find(({ term }) => term.kind === kind)?.term.id ?? null;
   const multi = (kind: DimensionKind) =>
     uniqueSorted(hits.filter(({ term }) => term.kind === kind).map(({ term }) => term.id));
   return {

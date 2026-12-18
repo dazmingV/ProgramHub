@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  COMMON_CUSTOMER_ID, DIMENSION_KINDS, type CustomerFolderRule, type DictionaryTerm, type DimensionKind,
-  type LocalHubSettings, type SnapshotV1,
+  COMMON_CUSTOMER_ID, DIMENSION_KINDS, type DictionaryTerm, type DimensionKind, type LocalHubSettings, type SnapshotV1,
 } from "@program-hub/core";
 import { ApiError, request, useAction, type Hub, type Stats } from "./api";
 import { Feedback, Icon, labels, time } from "./ui";
@@ -13,7 +12,6 @@ export function SettingsPage({ hub }: { hub: Hub }) {
     <div className="settings-grid">
       <Directories hub={hub} key={JSON.stringify(hub.settings)} />
       <Dictionary hub={hub} />
-      <CustomerRules hub={hub} />
       <Snapshot hub={hub} />
     </div>
   </>;
@@ -144,42 +142,6 @@ function Dictionary({ hub }: { hub: Hub }) {
     {editor && <TermEditor editor={editor} close={() => setEditor(undefined)} saved={(term) => {
       setEditor(undefined); setKind(term.kind); hub.refresh();
     }} />}
-  </section>;
-}
-
-function CustomerRules({ hub }: { hub: Hub }) {
-  const [pattern, setPattern] = useState("");
-  const [customerId, setCustomerId] = useState("");
-  const action = useAction();
-  const rules = hub.settings.customerFolderRules ?? [];
-  const customers = hub.terms.filter((t) => t.kind === "customer" && t.enabled);
-  const save = (next: readonly CustomerFolderRule[], notice: string) => action.run(async () => {
-    await request<LocalHubSettings>("settings", "PUT", { ...hub.settings, customerFolderRules: next });
-    hub.refresh();
-    return notice;
-  });
-  const add = () => save([...rules, { pattern: pattern.trim(), customerId, enabled: true }], "规则已添加，点「重新初筛」为程序补标。")
-    .then(() => { setPattern(""); setCustomerId(""); });
-  return <section className="card pad stack">
-    <h2><Icon name="book" size={20} />客户识别</h2>
-    <small>扫描或重新初筛时，系统会从文件夹和工程名称中自动提取客户并补齐空白标签。仅在文件夹名与客户名不一致时，才需要添加规则。</small>
-    <div className="inline">
-      <input aria-label="客户文件夹名" value={pattern} placeholder="输入文件夹名称"
-        onChange={(e) => setPattern(e.target.value)} />
-      <select aria-label="对应客户" value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-        <option value="">选择客户</option>
-        {customers.map((t) => <option key={t.id} value={t.id}>{t.canonicalName}</option>)}
-      </select>
-      <button disabled={action.pending || !pattern.trim() || !customerId} onClick={add}>添加规则</button>
-    </div>
-    <Feedback {...action} />
-    <div className="term-list">
-      {rules.length ? rules.map((rule, index) => <div key={rule.pattern + index} className="term-row">
-        <div><strong>{rule.pattern}</strong><small className="aliases">→ {hub.termMap.get(rule.customerId)?.canonicalName ?? rule.customerId}</small></div>
-        <button className="quiet" disabled={action.pending}
-          onClick={() => save(rules.filter((_, i) => i !== index), "规则已删除。")}>删除</button>
-      </div>) : <p className="muted">未设置规则，使用自动识别。</p>}
-    </div>
   </section>;
 }
 
