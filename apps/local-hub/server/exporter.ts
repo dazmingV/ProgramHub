@@ -1,15 +1,15 @@
 import { execFile } from "node:child_process";
 import {
-  closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync,
-  realpathSync, unlinkSync, writeSync,
+  closeSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, unlinkSync,
 } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import { Worker } from "node:worker_threads";
 import { promisify } from "node:util";
 import type { ExportRecord, LocalHubSettings, ProgramRecord } from "@program-hub/core";
 import { existingRoot, inside, rootPath, safeTarget } from "./paths.js";
 import type { Repository } from "./repository.js";
 import { bool, check, HubError, serial, string } from "./validation.js";
-import { cleanFilter, writeZip } from "./zip.js";
+import type { ZipJob, ZipReply, ZipStats } from "./zip-worker.js";
 
 export function buildRevealCommand(platform: string, targetPath: string) {
   if (platform === "darwin") return { command: "open", args: ["-R", targetPath] };
@@ -17,17 +17,17 @@ export function buildRevealCommand(platform: string, targetPath: string) {
   throw new HubError(400, "仅支持在 macOS 或 Windows 上定位。");
 }
 
-function source(settings: LocalHubSettings, program: ProgramRecord) {
+function source(settings: LocalHubSettings, program: ProgramRecord, inspect = true) {
   const root = existingRoot(settings.svnRootPath);
   const path = safeTarget(root, program.relativePath);
   const stat = lstatSync(path);
   if (program.kind === "hcp_dir") {
-    check(stat.isDirectory() && readdirSync(path, { withFileTypes: true }).some((entry) =>
-      entry.isFile() && /\.hcp$/iu.test(entry.name)), "目标不是有效的汇川工程。");
+    check(stat.isDirectory() && (!inspect || readdirSync(path, { withFileTypes: true }).some((entry) =>
+      entry.isFile() && /\.hcp$/iu.test(entry.name))), "目标不是有效的汇川工程。");
   } else {
     check(stat.isFile() && stat.size > 0 && /\.zip$/iu.test(path), "目标不是有效的压缩包路径。");
   }
-  return { root, path };
+  return { root, path, ino: stat.ino, dev: stat.dev };
 }
 
 export async function revealProgram(settings: LocalHubSettings, program: ProgramRecord) {
@@ -94,45 +94,68 @@ function createOutput(dir: string, filename: string) {
   throw new HubError(409, "导出文件重名，请更换导出目录。");
 }
 
-function copyZip(fd: number, path: string) {
-  const input = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  try {
-    const buffer = Buffer.alloc(1024 * 1024);
-    const sizeBytes = fstatSync(input).size;
-    let total = 0;
-    for (let size; (size = readSync(input, buffer)) > 0;) {
-      for (let at = 0; at < size;) at += writeSync(fd, buffer, at, size - at);
-      total += size;
-    }
-    check(total === sizeBytes, "复制时源文件已变化。");
-    const counts = { fileCount: 1, sizeBytes };
-    return { before: counts, after: counts, archiveBytes: total };
-  } finally {
-    closeSync(input);
+// 每个服务复用一个线程。同步打包按消息顺序完成，避免多次点击同时占满 CPU 和内存。
+export class ZipQueue {
+  private worker?: Worker;
+  private readonly pending: { resolve: (stats: ZipStats) => void; reject: (error: Error) => void }[] = [];
+
+  start() {
+    if (this.worker) return this.worker;
+    const worker = import.meta.url.endsWith(".ts")
+      ? new Worker(`import(${JSON.stringify(import.meta.resolve("tsx/esm/api"))})
+          .then(({ tsImport }) => tsImport("./zip-worker.ts", ${JSON.stringify(import.meta.url)}))`,
+        { eval: true })
+      : new Worker(new URL("./zip-worker.js", import.meta.url));
+    this.worker = worker;
+    worker.on("message", (reply: ZipReply) => {
+      const job = this.pending.shift();
+      if ("stats" in reply) job?.resolve(reply.stats);
+      else job?.reject(new HubError(reply.status, reply.message));
+    });
+    let failure: Error | undefined;
+    worker.once("error", (err) => { failure = err; });
+    worker.once("exit", () => {
+      delete this.worker;
+      for (const job of this.pending.splice(0)) job.reject(failure ?? new HubError(500, "打包线程意外退出。"));
+    });
+    return worker;
+  }
+
+  run(job: ZipJob) {
+    return new Promise<ZipStats>((resolve, reject) => {
+      this.start().postMessage(job);
+      this.pending.push({ resolve, reject });
+    });
+  }
+
+  close() {
+    this.worker?.postMessage(null);
   }
 }
 
-export function exportProgram(settings: LocalHubSettings, program: ProgramRecord, options: {
-  repository: Repository; cleanMode?: boolean; serialNumber?: string | null; notes?: string;
+export async function exportProgram(settings: LocalHubSettings, program: ProgramRecord, options: {
+  repository: Repository; queue?: ZipQueue; cleanMode?: boolean; serialNumber?: string | null; notes?: string;
 }) {
   const serialNumber = serial(options.serialNumber);
   const notes = options.notes === undefined ? "" : string(options.notes);
   const clean = options.cleanMode === undefined ? settings.defaultCleanExport : bool(options.cleanMode);
   const cleanMode = program.kind === "hcp_dir" && clean;
-  const { root, path } = source(settings, program);
+  const { root, path, ino, dev } = source(settings, program, false);
   const dir = outputDirectory(settings.exportRootPath, root);
   const filename = basename(path).normalize("NFC") + (program.kind === "hcp_dir" ? ".zip" : "");
   const output = createOutput(dir, filename);
+  const queue = options.queue ?? new ZipQueue();
   try {
     let stats;
     try {
-      stats = program.kind === "zip_file" ? copyZip(output.fd, path)
-        : writeZip(output.fd, path, cleanMode ? cleanFilter(settings.cleanExcludePatterns) : undefined);
+      stats = await queue.run({ fd: output.fd, root, relativePath: program.relativePath, ino, dev,
+        kind: program.kind, exclude: cleanMode ? settings.cleanExcludePatterns : undefined });
     } finally {
+      if (!options.queue) queue.close();
       closeSync(output.fd);
     }
     const record = options.repository.createExportRecord({ programId: program.id, action: "export_zip",
-      exportPath: output.path, serialNumber, notes, cleanMode });
+      exportPath: output.path, serialNumber, notes, cleanMode }, program);
     return { record, exportPath: output.path, ...stats };
   } catch (error) {
     // 仅回收本次以 wx 独占新建的未完成文件。

@@ -5,13 +5,17 @@ import {
   type ExportAction, type ExportRecord, type LocalHubSettings, type ProgramConfig, type ProgramRecord,
 } from "@program-hub/core";
 import { DEFAULT_SETTINGS, type LocalHubDatabase } from "./db.js";
+import { invalidateIndex } from "./index-cache.js";
 import { rootPath } from "./paths.js";
-import type { ScannedProgram } from "./scanner.js";
+import type { ScanCache, ScannedProgram } from "./scanner.js";
 import {
   bool, check, HubError, integer, name, object, oneOf, relativeKey, serial, string, strings, timestamp,
 } from "./validation.js";
 
 const now = () => new Date().toISOString();
+// 历史快照可能使用带偏移的时间，SN 也允许非 ASCII。首次查询检查已有索引，之后按写入维护。
+const legacyDates = new WeakMap<LocalHubDatabase, boolean>();
+const unicodeSerials = new WeakMap<LocalHubDatabase, boolean>();
 const nullableId = (id: unknown) => id === null ? null : name(id);
 export const actions = ["reveal", "export_zip", "record_only"] as const;
 
@@ -55,6 +59,8 @@ export interface RecordQuery {
   action?: ExportAction;
   from?: string;
   to?: string;
+  limit?: number;
+  offset?: number;
 }
 
 function write<T>(operation: () => T): T {
@@ -73,7 +79,7 @@ function write<T>(operation: () => T): T {
 
 export class Repository {
   private readonly sql;
-  constructor(db: LocalHubDatabase) {
+  constructor(private readonly db: LocalHubDatabase) {
     this.sql = db.sqlite;
   }
 
@@ -82,6 +88,7 @@ export class Repository {
     try {
       const result = write(operation);
       this.sql.exec("COMMIT");
+      invalidateIndex(this.db);
       return result;
     } catch (error) {
       this.sql.exec("ROLLBACK");
@@ -90,7 +97,7 @@ export class Repository {
   }
 
   getSettings(): LocalHubSettings {
-    const rows = this.sql.prepare("SELECT key, value FROM settings").all();
+    const rows = this.sql.prepare("SELECT key, value FROM settings WHERE key <> 'scanCache'").all();
     return { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map((r) =>
       [r.key, JSON.parse(String(r.value))])) };
   }
@@ -117,11 +124,7 @@ export class Repository {
   }
 
   listDictionaryTerms(): DictionaryTerm[] {
-    return this.sql.prepare("SELECT * FROM dictionary_terms").all().map((r) => ({
-      id: String(r.id), kind: r.kind as DimensionKind, canonicalName: String(r.canonical_name),
-      aliases: JSON.parse(String(r.aliases_json)), enabled: Boolean(r.enabled), sortOrder: Number(r.sort_order),
-      createdAt: String(r.created_at), updatedAt: String(r.updated_at),
-    })).sort((a, b) => compareCodePoint(a.kind, b.kind) || a.sortOrder - b.sortOrder ||
+    return this.sql.prepare("SELECT * FROM dictionary_terms").all().map(readTerm).sort((a, b) => compareCodePoint(a.kind, b.kind) || a.sortOrder - b.sortOrder ||
       compareCodePoint(a.id, b.id));
   }
 
@@ -132,6 +135,7 @@ export class Repository {
       ? "UPDATE dictionary_terms SET kind=?,canonical_name=?,aliases_json=?,sort_order=?,enabled=?,created_at=?,updated_at=? WHERE id=?"
       : "INSERT INTO dictionary_terms (kind,canonical_name,aliases_json,sort_order,enabled,created_at,updated_at,id) VALUES (?,?,?,?,?,?,?,?)";
     write(() => this.sql.prepare(sql).run(...values));
+    if (!this.sql.isTransaction) invalidateIndex(this.db);
     return term;
   }
 
@@ -142,8 +146,9 @@ export class Repository {
   }
 
   updateDictionaryTerm(id: string, input: unknown): DictionaryTerm {
-    const old = this.listDictionaryTerms().find((item) => item.id === id);
-    if (!old) throw new HubError(404, "词项不存在。");
+    const row = this.sql.prepare("SELECT * FROM dictionary_terms WHERE id=?").get(id);
+    if (!row) throw new HubError(404, "词项不存在。");
+    const old = readTerm(row);
     const term = parseTerm({ ...old, ...object(input), createdAt: old.createdAt, updatedAt: now() });
     check(term.kind === old.kind && term.id === id, "词项 ID 与维度不可修改。");
     return this.saveTerm(term, true);
@@ -153,6 +158,7 @@ export class Repository {
     check(id !== COMMON_CUSTOMER_ID, "通用客户禁止删除。");
     const result = write(() => this.sql.prepare("DELETE FROM dictionary_terms WHERE id=?").run(id));
     if (!result.changes) throw new HubError(404, "词项不存在。");
+    if (!this.sql.isTransaction) invalidateIndex(this.db);
     return { deleted: true };
   }
 
@@ -165,16 +171,54 @@ export class Repository {
         this.createDictionaryTerm(term);
         added++;
       }
-      return { added, skipped: DEFAULT_DICTIONARY_SEEDS.length - added };
+      return { added, skipped: DEFAULT_DICTIONARY_SEEDS.length - added, ...this.supplementTags() };
     });
   }
 
-  applyScanResults(scanned: readonly ScannedProgram[]) {
+  reextractPrograms() {
+    return this.transaction(() => this.supplementTags());
+  }
+
+  // 与词典导入共用同一事务。只补空字段和缺少的关联，不重写原有标签或扫描时间。
+  private supplementTags() {
+    const terms = this.listDictionaryTerms();
+    const update = this.sql.prepare(`UPDATE programs SET
+      plc_model_id=coalesce(plc_model_id, ?), machine_series_id=coalesce(machine_series_id, ?),
+      tube_count_id=coalesce(tube_count_id, ?), customer_id=coalesce(customer_id, ?),
+      updated_at=? WHERE id=?`);
+    const insert = this.sql.prepare("INSERT INTO program_tags (program_id,term_id,kind) VALUES (?,?,?)");
+    const stamp = now();
+    let supplemented = 0;
+    for (const p of this.listPrograms()) {
+      if (p.verifyStatus !== "auto" || p.availability !== "available") continue;
+      const current = p.config;
+      const found = extractProgramConfig(p.relativePath, terms);
+      const features = found.featureIds.filter((id) => !current.featureIds.includes(id));
+      const modules = found.moduleIds.filter((id) => !current.moduleIds.includes(id));
+      const missingSingle = (["plcModelId", "machineSeriesId", "tubeCountId", "customerId"] as const)
+        .some((key) => current[key] === null && found[key] !== null);
+      if (!missingSingle && !features.length && !modules.length) continue;
+      update.run(found.plcModelId, found.machineSeriesId, found.tubeCountId, found.customerId, stamp, p.id);
+      for (const id of features) insert.run(p.id, id, "feature");
+      for (const id of modules) insert.run(p.id, id, "module");
+      supplemented++;
+    }
+    return { supplemented };
+  }
+
+  getScanCache(): ScanCache | undefined {
+    const row = this.sql.prepare("SELECT value FROM settings WHERE key='scanCache'").get();
+    return row ? JSON.parse(String(row.value)) : undefined;
+  }
+
+  applyScanResults(scanned: readonly ScannedProgram[], cache?: ScanCache) {
     return this.transaction(() => {
       const terms = this.listDictionaryTerms();
       const stamp = now();
       const seen = new Set<string>();
-      const existing = new Map(this.listPrograms().map((p) => [p.relativePath, p]));
+      const existing = new Map(this.sql.prepare(`SELECT id,relative_path,display_name,kind,file_count,size_bytes,
+        source_updated_at,availability FROM programs`).all().map((p) => [String(p.relative_path), p]));
+      const insert = this.programWriter(true);
       const refresh = this.sql.prepare(`UPDATE programs SET display_name=?,kind=?,file_count=?,size_bytes=?,
         source_updated_at=?,last_scanned_at=?,availability='available',updated_at=? WHERE id=?`);
       let added = 0;
@@ -184,32 +228,50 @@ export class Repository {
         seen.add(path);
         const old = existing.get(path);
         if (old) {
-          refresh.run(item.displayName, item.kind, item.fileCount, item.sizeBytes,
-            item.sourceUpdatedAt, stamp, stamp, old.id);
+          if (old.availability !== "available" || old.display_name !== item.displayName || old.kind !== item.kind ||
+              old.file_count !== item.fileCount || old.size_bytes !== item.sizeBytes ||
+              old.source_updated_at !== item.sourceUpdatedAt) {
+            refresh.run(item.displayName, item.kind, item.fileCount, item.sizeBytes,
+              item.sourceUpdatedAt, stamp, stamp, String(old.id));
+          }
           existing.delete(path);
         } else {
-          this.saveProgram({ ...item, relativePath: path, id: randomUUID(), verifyStatus: "auto",
+          insert({ ...item, relativePath: path, id: randomUUID(), verifyStatus: "auto",
             availability: "available", config: extractProgramConfig(path, terms), notes: "",
             lastScannedAt: stamp, createdAt: stamp, updatedAt: stamp });
           added++;
         }
       }
       const mark = this.sql.prepare("UPDATE programs SET availability='missing',updated_at=? WHERE id=?");
-      for (const old of existing.values()) if (old.availability !== "missing") mark.run(stamp, old.id);
+      for (const old of existing.values()) if (old.availability !== "missing") mark.run(stamp, String(old.id));
+      if (cache) {
+        this.sql.prepare(`INSERT INTO settings(key,value,updated_at) VALUES('scanCache',?,?)
+          ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at
+          WHERE value<>excluded.value`).run(JSON.stringify(cache), stamp);
+      } else {
+        this.sql.exec("DELETE FROM settings WHERE key='scanCache'");
+      }
       return { added, updated: seen.size - added, missing: existing.size, totalAvailable: seen.size };
     });
   }
 
   listPrograms(): ProgramRecord[] {
+    return this.readPrograms();
+  }
+
+  private readPrograms(programId?: string): ProgramRecord[] {
+    const params = programId === undefined ? [] : [programId];
+    const tagSQL = "SELECT * FROM program_tags" + (params.length ? " WHERE program_id=?" : "");
+    const programSQL = "SELECT * FROM programs" + (params.length ? " WHERE id=?" : "");
     const tags = new Map<string, { featureIds: string[]; moduleIds: string[] }>();
-    for (const row of this.sql.prepare("SELECT * FROM program_tags").all()) {
+    for (const row of this.sql.prepare(tagSQL).all(...params)) {
       const id = String(row.program_id);
       const group = tags.get(id) ?? { featureIds: [], moduleIds: [] };
       const ids: string[] = row.kind === "feature" ? group.featureIds : group.moduleIds;
       ids.push(String(row.term_id));
       tags.set(id, group);
     }
-    return this.sql.prepare("SELECT * FROM programs").all().map((row): ProgramRecord => {
+    return this.sql.prepare(programSQL).all(...params).map((row): ProgramRecord => {
       const id = String(row.id);
       const group = tags.get(id);
       return {
@@ -230,17 +292,21 @@ export class Repository {
   }
 
   getProgramById(id: string): ProgramRecord {
-    const p = this.listPrograms().find((p) => p.id === id);
+    const [p] = this.readPrograms(id);
     if (!p) throw new HubError(404, "程序不存在。");
     return p;
   }
 
   saveProgram(p: ProgramRecord): ProgramRecord {
-    const c = p.config;
     const kindOf = this.sql.prepare("SELECT kind FROM dictionary_terms WHERE id=?");
-    validateDimensions(c, (id) => kindOf.get(id)?.kind);
+    validateDimensions(p.config, (id) => kindOf.get(id)?.kind);
+    this.programWriter(false)(p);
+    if (!this.sql.isTransaction) invalidateIndex(this.db);
+    return p;
+  }
 
-    this.sql.prepare(`INSERT INTO programs
+  private programWriter(newOnly: boolean) {
+    const upsert = this.sql.prepare(`INSERT INTO programs
       (id,relative_path,display_name,kind,availability,verify_status,plc_model_id,machine_series_id,
        tube_count_id,customer_id,notes,file_count,size_bytes,source_updated_at,last_scanned_at,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -248,15 +314,18 @@ export class Repository {
       availability=excluded.availability,verify_status=excluded.verify_status,plc_model_id=excluded.plc_model_id,
       machine_series_id=excluded.machine_series_id,tube_count_id=excluded.tube_count_id,customer_id=excluded.customer_id,
       notes=excluded.notes,file_count=excluded.file_count,size_bytes=excluded.size_bytes,
-      source_updated_at=excluded.source_updated_at,last_scanned_at=excluded.last_scanned_at,updated_at=excluded.updated_at`)
-      .run(p.id, p.relativePath, p.displayName, p.kind, p.availability, p.verifyStatus, c.plcModelId,
+      source_updated_at=excluded.source_updated_at,last_scanned_at=excluded.last_scanned_at,updated_at=excluded.updated_at`);
+    const clear = this.sql.prepare("DELETE FROM program_tags WHERE program_id=?");
+    const tag = this.sql.prepare("INSERT INTO program_tags (program_id,term_id,kind) VALUES (?,?,?)");
+    return (p: ProgramRecord) => {
+      const c = p.config;
+      upsert.run(p.id, p.relativePath, p.displayName, p.kind, p.availability, p.verifyStatus, c.plcModelId,
         c.machineSeriesId, c.tubeCountId, c.customerId, p.notes, p.fileCount, p.sizeBytes,
         p.sourceUpdatedAt, p.lastScannedAt, p.createdAt, p.updatedAt);
-    this.sql.prepare("DELETE FROM program_tags WHERE program_id=?").run(p.id);
-    const tag = this.sql.prepare("INSERT INTO program_tags (program_id,term_id,kind) VALUES (?,?,?)");
-    for (const id of c.featureIds) tag.run(p.id, id, "feature");
-    for (const id of c.moduleIds) tag.run(p.id, id, "module");
-    return p;
+      if (!newOnly) clear.run(p.id);
+      for (const id of c.featureIds) tag.run(p.id, id, "feature");
+      for (const id of c.moduleIds) tag.run(p.id, id, "module");
+    };
   }
 
   updateProgramConfig(id: string, input: unknown): ProgramRecord {
@@ -274,8 +343,10 @@ export class Repository {
   createExportRecord(input: {
     programId: string; action?: ExportAction; exportPath?: string | null; cleanMode?: boolean;
     serialNumber?: string | null; notes?: string;
-  }): ExportRecord {
-    const p = this.getProgramById(name(input.programId));
+  }, snapshot?: ProgramRecord): ExportRecord {
+    const id = name(input.programId);
+    const p = snapshot ?? this.getProgramById(id);
+    check(p.id === id, "取用记录与程序不一致。");
     return this.insertRecord({
       id: randomUUID(), programId: p.id, action: oneOf(input.action ?? "record_only", actions),
       relativePathSnapshot: p.relativePath, displayNameSnapshot: p.displayName, configSnapshot: p.config,
@@ -290,13 +361,15 @@ export class Repository {
        clean_mode,serial_number,notes,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
       .run(r.id, r.programId, r.relativePathSnapshot, r.displayNameSnapshot, JSON.stringify(r.configSnapshot),
         r.action, r.exportPath, Number(r.cleanMode), r.serialNumber, r.notes, r.createdAt);
+    if (r.serialNumber && Buffer.byteLength(r.serialNumber) !== r.serialNumber.length) unicodeSerials.set(this.db, true);
+    if (r.createdAt !== new Date(r.createdAt).toISOString()) legacyDates.set(this.db, true);
     return r;
   }
 
   getExportRecordById(id: string): ExportRecord {
-    const record = this.listExportRecords().find((item) => item.id === id);
+    const record = this.sql.prepare("SELECT * FROM export_records WHERE id=?").get(id);
     if (!record) throw new HubError(404, "取用记录不存在。");
-    return record;
+    return readRecord(record);
   }
 
   listExportRecords(query: RecordQuery = {}): ExportRecord[] {
@@ -305,18 +378,57 @@ export class Repository {
     check(from <= to, "日期范围不合法。");
     const sn = serial(query.serialNumber)?.toLowerCase();
     const keyword = query.keyword?.trim().normalize("NFC").toLowerCase();
-    return this.sql.prepare("SELECT * FROM export_records").all().map((r): ExportRecord => ({
-      id: String(r.id), programId: r.program_id as string | null,
-      relativePathSnapshot: String(r.relative_path_snapshot), displayNameSnapshot: String(r.display_name_snapshot),
-      configSnapshot: JSON.parse(String(r.config_snapshot_json)), action: r.action as ExportAction,
-      exportPath: r.export_path as string | null, cleanMode: Boolean(r.clean_mode),
-      serialNumber: r.serial_number as string | null, notes: String(r.notes), createdAt: String(r.created_at),
-    })).filter((r) => {
-      const time = Date.parse(r.createdAt);
-      return time >= from && time <= to && (!query.action || r.action === query.action)
-        && (!sn || r.serialNumber?.toLowerCase().includes(sn))
-        && (!keyword || [r.relativePathSnapshot, r.displayNameSnapshot, r.notes, r.serialNumber, r.exportPath]
-          .join(" ").normalize("NFC").toLowerCase().includes(keyword));
-    }).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || compareCodePoint(a.id, b.id));
+    const where: string[] = [];
+    const args: (string | number)[] = [];
+    // 先在 SN 覆盖索引上查候选，保留原有的字面子串匹配（包括 % 和 _）。
+    if (sn) {
+      if (!unicodeSerials.has(this.db)) {
+        unicodeSerials.set(this.db, !!this.sql.prepare(`SELECT 1 FROM export_records INDEXED BY idx_export_records_sn
+          WHERE octet_length(serial_number) <> length(serial_number) LIMIT 1`).get());
+      }
+      const unicode = unicodeSerials.get(this.db);
+      const match = unicode ? "instr(hub_lower(serial_number), ?) > 0" : "serial_number LIKE ? ESCAPE '!'";
+      where.push(`rowid IN (SELECT rowid FROM export_records INDEXED BY idx_export_records_sn
+        WHERE serial_number IS NOT NULL AND ${match})`);
+      args.push(unicode ? sn : "%" + sn.replace(/[!%_]/gu, "!$&") + "%");
+    }
+    if (query.action) { where.push("action=?"); args.push(query.action); }
+    if (!legacyDates.has(this.db)) {
+      legacyDates.set(this.db, !!this.sql.prepare(`SELECT 1 FROM export_records
+        WHERE created_at NOT GLOB '????-??-??T??:??:??.???Z' LIMIT 1`).get());
+    }
+    const created = legacyDates.get(this.db) ? "hub_iso(created_at)" : "created_at";
+    if (query.from) { where.push(created + " >= ?"); args.push(new Date(from).toISOString()); }
+    if (query.to) { where.push(created + " <= ?"); args.push(new Date(to).toISOString()); }
+    if (keyword) {
+      where.push(`instr(hub_search(relative_path_snapshot || ' ' || display_name_snapshot || ' ' ||
+        notes || ' ' || coalesce(serial_number,'') || ' ' || coalesce(export_path,'')), ?) > 0`);
+      args.push(keyword);
+    }
+    for (const n of [query.limit, query.offset]) {
+      if (n !== undefined) check(integer(n) >= 0, "分页参数必须是非负整数。");
+    }
+    const condition = where.length ? " WHERE " + where.join(" AND ") : "";
+    return this.sql.prepare(`SELECT * FROM export_records${condition}
+      ORDER BY ${created} DESC, id ASC LIMIT ? OFFSET ?`)
+      .all(...args, query.limit ?? -1, query.offset ?? 0).map(readRecord);
   }
+}
+
+function readTerm(r: Record<string, unknown>): DictionaryTerm {
+  return {
+    id: String(r.id), kind: r.kind as DimensionKind, canonicalName: String(r.canonical_name),
+    aliases: JSON.parse(String(r.aliases_json)), enabled: Boolean(r.enabled), sortOrder: Number(r.sort_order),
+    createdAt: String(r.created_at), updatedAt: String(r.updated_at),
+  };
+}
+
+function readRecord(r: Record<string, unknown>): ExportRecord {
+  return {
+    id: String(r.id), programId: r.program_id as string | null,
+    relativePathSnapshot: String(r.relative_path_snapshot), displayNameSnapshot: String(r.display_name_snapshot),
+    configSnapshot: JSON.parse(String(r.config_snapshot_json)), action: r.action as ExportAction,
+    exportPath: r.export_path as string | null, cleanMode: Boolean(r.clean_mode),
+    serialNumber: r.serial_number as string | null, notes: String(r.notes), createdAt: String(r.created_at),
+  };
 }

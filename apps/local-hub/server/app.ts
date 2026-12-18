@@ -3,10 +3,11 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, resolve, sep } from "node:path";
 
 import {
-  filterPrograms, matchProgramsStrict, type FlexibleFilterQuery, type StrictMatchQuery,
+  type FlexibleFilterQuery, type StrictMatchQuery,
 } from "@program-hub/core";
-import { exportProgram, revealExportRecord, revealProgram } from "./exporter.js";
+import { exportProgram, revealExportRecord, revealProgram, ZipQueue } from "./exporter.js";
 import { actions, Repository, type RecordQuery } from "./repository.js";
+import { indexVersion, programIndex } from "./index-cache.js";
 import { scanPrograms } from "./scanner.js";
 import { exportSnapshot, importSnapshot } from "./snapshot.js";
 import { bool, check, HubError, name, object, oneOf, serial, string, strings } from "./validation.js";
@@ -112,11 +113,16 @@ function recordQuery(input: URLSearchParams): RecordQuery {
   return {
     ...Object.fromEntries(["keyword", "serialNumber", "from", "to"].filter((key) => params.has(key))
       .map((key) => [key, string(params.get(key))])),
+    ...Object.fromEntries(["limit", "offset"].filter((key) => params.has(key)).map((key) => {
+      const raw = params.get(key) ?? "";
+      check(/^\d+$/u.test(raw) && Number.isSafeInteger(Number(raw)), "分页参数必须是非负整数。");
+      return [key, Number(raw)];
+    })),
     ...(params.has("action") ? { action: oneOf(params.get("action"), actions) } : {}),
   };
 }
 
-async function route(req: IncomingMessage, url: URL, options: LocalHubServerOptions) {
+async function route(req: IncomingMessage, url: URL, options: LocalHubServerOptions, queue: ZipQueue) {
   const host = req.headers.host ?? "";
   check(/^(127\.0\.0\.1|localhost)(:\d+)?$/iu.test(host), "仅允许本机访问。");
   check(!req.headers.origin || req.headers.origin === "http://" + host, "禁止跨来源请求。");
@@ -131,18 +137,18 @@ async function route(req: IncomingMessage, url: URL, options: LocalHubServerOpti
     case "GET /api/settings": return repo.getSettings();
     case "PUT /api/settings": return repo.updateSettings(body);
     case "POST /api/scan": {
-      const { entries, ...stats } = scanPrograms(repo.getSettings());
-      return { ...repo.applyScanResults(entries), ...stats, ignored: stats.skippedIgnoredDirs };
+      const full = body.full === undefined ? false : bool(body.full);
+      const version = indexVersion(db);
+      const { entries, cache, ...stats } = await scanPrograms(repo.getSettings(), full ? undefined : repo.getScanCache());
+      if (version !== indexVersion(db)) throw new HubError(409, "扫描期间数据已更新，请重新扫描。");
+      return { ...repo.applyScanResults(entries, cache), ...stats, ignored: stats.skippedIgnoredDirs };
     }
     case "GET /api/dictionaries": return repo.listDictionaryTerms();
     case "POST /api/dictionaries": return repo.createDictionaryTerm(body);
     case "POST /api/dictionaries/seed": return repo.seedDefaultDictionaryTerms();
-    case "GET /api/programs": {
-      const terms = repo.listDictionaryTerms();
-      return filterPrograms(repo.listPrograms(), { ...flexibleQuery(searchParams),
-        termNames: Object.fromEntries(terms.map((term) => [term.id, term.canonicalName])) });
-    }
-    case "POST /api/programs/match": return matchProgramsStrict(repo.listPrograms(), strictQuery(body));
+    case "POST /api/programs/reextract": return repo.reextractPrograms();
+    case "GET /api/programs": return programIndex(db, repo).filter(flexibleQuery(searchParams));
+    case "POST /api/programs/match": return programIndex(db, repo).match(strictQuery(body));
     case "GET /api/records": return repo.listExportRecords(recordQuery(searchParams));
     case "POST /api/records":
       if (body.action !== undefined) oneOf(body.action, ["record_only"]);
@@ -172,7 +178,7 @@ async function route(req: IncomingMessage, url: URL, options: LocalHubServerOpti
         const settings = repo.getSettings();
         const details = { serialNumber: serial(body.serialNumber), notes: string(body.notes ?? "") };
         if (action === "export") {
-          return exportProgram(settings, program, { repository: repo, ...details,
+          return exportProgram(settings, program, { repository: repo, queue, ...details,
             cleanMode: body.cleanMode === undefined ? settings.defaultCleanExport : bool(body.cleanMode) });
         }
         const record = body.record === undefined ? false : bool(body.record);
@@ -186,11 +192,12 @@ async function route(req: IncomingMessage, url: URL, options: LocalHubServerOpti
 }
 
 export const createLocalHubServer = (options: LocalHubServerOptions): Server => {
-  return createServer(async (req: IncomingMessage, res: ServerResponse) => {
+  const queue = new ZipQueue();
+  const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname.startsWith("/api/")) {
-        sendJson(res, 200, await route(req, url, options));
+        sendJson(res, 200, await route(req, url, options, queue));
         return;
       }
       if (req.method === "GET" && options.staticDir && tryServeStatic(url.pathname, options.staticDir, res)) return;
@@ -201,4 +208,7 @@ export const createLocalHubServer = (options: LocalHubServerOptions): Server => 
       else sendJson(res, 500, { error: "本地服务内部错误。" });
     }
   });
+  if (options.staticDir) server.once("listening", () => queue.start());
+  server.once("close", () => queue.close());
+  return server;
 };

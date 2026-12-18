@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { symlinkSync } from "node:fs";
+import { readdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { once } from "node:events";
 import { it, type TestContext } from "node:test";
@@ -111,13 +111,13 @@ it("runs scan, flexible and strict queries, edit, reveal route, export, record f
   }
 });
 
-it("round-trips replace into a fresh database, merges independent IDs and keeps verified edits", (t) => {
+it("round-trips replace into a fresh database, merges independent IDs and keeps verified edits", async (t) => {
   const src = fixture(t);
   const dest = fixture(t);
   for (const ctx of [src, dest]) {
     ctx.file("H5U/工程/x.hcp");
     ctx.repo.seedDefaultDictionaryTerms();
-    ctx.repo.applyScanResults(scanPrograms(ctx.settings).entries);
+    ctx.repo.applyScanResults((await scanPrograms(ctx.settings)).entries);
   }
   const [a] = src.repo.listPrograms();
   const [b] = dest.repo.listPrograms();
@@ -144,10 +144,10 @@ it("round-trips replace into a fresh database, merges independent IDs and keeps 
   assert.deepEqual({ ...exportSnapshot(fresh.db), exportedAt: snapshot.exportedAt }, snapshot);
 });
 
-it("checks term references even when merge keeps the verified local program", (t) => {
+it("checks term references even when merge keeps the verified local program", async (t) => {
   const { repo, db, file, settings } = fixture(t);
   file("A.zip");
-  repo.applyScanResults(scanPrograms(settings).entries);
+  repo.applyScanResults((await scanPrograms(settings)).entries);
   const [p] = repo.listPrograms();
   assert.ok(p);
   repo.updateProgramConfig(p.id, { verifyStatus: "verified" });
@@ -193,4 +193,180 @@ it("treats blank optional filters as omitted on both list endpoints", async (t) 
   await call("records", "POST", { programId: programs[0].id });
   assert.deepEqual(await call("programs?plcModelId=&customerScope=&verifyStatus=&sort=&includeMissing="), programs);
   assert.deepEqual(await call("records?action=&from=&serialNumber="), await call("records"));
+});
+
+it("backfills a scan made before dictionary seeding and keeps verified programs and SN history", async (t) => {
+  const { file, call } = await api(t);
+  file("Easy521_ASH_1-2T/伺服摆布汇川阀岛/主.hcp");
+  file("Easy521_ASH_1-2T/已确认.zip");
+  await call("scan", "POST");
+  const [project, archive] = await call("programs?sort=name_asc");
+  const filter = "programs?plcModelId=plc_easy521";
+  assert.equal((await call("programs?keyword=Easy521")).length, 2);
+  assert.deepEqual(await call(filter), []);
+  const verified = await call("programs/" + archive.id, "PUT", { verifyStatus: "verified", notes: "保持空配置" });
+  const record = await call("records", "POST", { programId: project.id, serialNumber: "BEFORE" });
+  const seed = await call("dictionaries/seed", "POST");
+  const rows = await call(filter);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, project.id);
+  assert.equal(rows[0].verifyStatus, "auto");
+  assert.deepEqual(rows[0].config, {
+    plcModelId: "plc_easy521", machineSeriesId: "series_ash", tubeCountId: "tube_1_2t",
+    customerId: null, featureIds: ["feat_swing"], moduleIds: ["mod_valve"],
+  });
+  assert.equal(seed.supplemented, 1);
+  assert.equal((await call("dictionaries/seed", "POST")).supplemented, 0);
+  assert.deepEqual(await call("programs/" + archive.id), verified);
+  assert.deepEqual(await call("records"), [record]);
+  assert.deepEqual(await call(filter), rows);
+});
+
+it("re-extracts only missing labels with the current dictionary and never overwrites existing choices", async (t) => {
+  const { file, call } = await api(t);
+  file("Easy521_伺服摆布_新功能_现场甲.zip");
+  await call("dictionaries/seed", "POST");
+  await call("scan", "POST");
+  const [p] = await call("programs");
+  await call("programs/" + p.id, "PUT", {
+    plcModelId: "plc_easy320", featureIds: ["feat_zero", "feat_swing"], notes: "手工型号",
+  });
+  const feature = await call("dictionaries", "POST", { kind: "feature", canonicalName: "新功能", id: "new_feature" });
+  const customer = await call("dictionaries", "POST", { kind: "customer", canonicalName: "现场甲" });
+  await call("dictionaries", "POST", { kind: "module", canonicalName: "现场甲", enabled: false });
+  assert.equal((await call("programs/reextract", "POST")).supplemented, 1);
+  const [after] = await call("programs");
+  assert.deepEqual(after.config, { ...p.config, plcModelId: "plc_easy320",
+    customerId: customer.id, featureIds: ["feat_swing", "feat_zero", feature.id] });
+  assert.equal(after.notes, "手工型号");
+  assert.equal(after.lastScannedAt, p.lastScannedAt);
+  assert.equal((await call("programs/reextract", "POST")).supplemented, 0);
+  assert.deepEqual(await call("programs"), [after]);
+});
+
+it("skips missing programs and backfills on a repeated seed even with no new terms", async (t) => {
+  const { file, call } = await api(t);
+  file("Easy521/工程.zip");
+  await call("scan", "POST");
+  await call("settings", "PUT", { ignoredDirs: ["Easy521"] });
+  await call("scan", "POST");
+  const before = await call("programs?includeMissing=true");
+  assert.equal(before[0].availability, "missing");
+  assert.equal((await call("dictionaries/seed", "POST")).supplemented, 0);
+  assert.equal((await call("programs/reextract", "POST")).supplemented, 0);
+  assert.deepEqual(await call("programs?includeMissing=true"), before);
+  await call("settings", "PUT", { ignoredDirs: [] });
+  await call("scan", "POST");
+  const seed = await call("dictionaries/seed", "POST");
+  assert.equal(seed.added, 0);
+  assert.equal(seed.supplemented, 1);
+  assert.equal((await call("programs?plcModelId=plc_easy521")).length, 1);
+});
+
+it("persists shallow scan results, refreshes changes and bypasses cache on full scan", async (t) => {
+  const { file, call, repo, settings, svn, db } = await api(t);
+  file("A/main.hcp");
+  file("A/src/x");
+  file("B.zip");
+  symlinkSync(svn, join(svn, "A/src/link"), "junction");
+  await call("scan", "POST", { full: "yes" }, 400);
+  assert.equal((await call("scan", "POST")).reused, 0);
+  const old = repo.listPrograms();
+  const warm = await call("scan", "POST");
+  assert.equal(warm.reused, 2);
+  assert.equal(warm.skippedSymlinks, 1);
+  assert.deepEqual(repo.listPrograms(), old);
+  assert.deepEqual(await call("settings"), settings);
+  file("A/src/x", "deep");
+  assert.equal((await call("scan", "POST")).reused, 2);
+  assert.equal((await call("scan", "POST", { full: true })).reused, 0);
+  assert.equal(repo.listPrograms()[0]?.sizeBytes, 5);
+  file("A/main.hcp", "changed");
+  file("A/src/y");
+  file("B.zip", "zip");
+  assert.equal((await call("scan", "POST")).reused, 0);
+  assert.equal(repo.listPrograms()[0]?.fileCount, 3);
+  assert.equal(repo.listPrograms()[1]?.sizeBytes, 3);
+  repo.updateSettings({ ignoredDirs: ["A/src"] });
+  assert.equal((await call("scan", "POST")).reused, 0);
+  assert.equal(repo.listPrograms()[0]?.fileCount, 1);
+  importSnapshot(db, exportSnapshot(db), "replace");
+  assert.equal((await call("scan", "POST")).reused, 0);
+});
+
+it("keeps indexed filters and strict buckets consistent across edits, deletes, scans and snapshot imports", async (t) => {
+  const { call, file, repo, db } = await api(t);
+  const checkList = async () => assert.deepEqual(await call("programs?includeMissing=true&sort=name_asc"),
+    repo.listPrograms());
+  file("A.hcp.zip");
+  await call("scan", "POST");
+  await checkList();
+  const [p] = repo.listPrograms();
+  assert.ok(p);
+  repo.seedDefaultDictionaryTerms();
+  const term = repo.createDictionaryTerm({ kind: "feature", canonicalName: "特殊功能" });
+  const config = { plcModelId: "plc_easy521", machineSeriesId: "series_ash", tubeCountId: "tube_1t",
+    customerId: "customer_common", featureIds: [term.id, "feat_zero"], moduleIds: [] };
+  const match = () => call("programs/match", "POST", { ...config, featureIds: ["feat_zero", term.id, term.id] });
+  assert.deepEqual((await match()).items, []);
+  repo.updateProgramConfig(p.id, { config, verifyStatus: "verified" });
+  const direct = repo.getProgramById(p.id);
+  assert.deepEqual((await match()).items, [direct]);
+  assert.deepEqual(await call("programs?keyword=特殊功能&customerId=customer_common"), [direct]);
+  const snapshot = exportSnapshot(db);
+  repo.updateDictionaryTerm(term.id, { canonicalName: "新功能" });
+  assert.deepEqual(await call("programs?keyword=特殊功能"), []);
+  assert.deepEqual(await call("programs?keyword=新功能&verifyStatus=verified"), [direct]);
+  repo.updateProgramConfig(p.id, { featureIds: [] });
+  assert.deepEqual((await match()).items, []);
+  repo.deleteDictionaryTerm(term.id);
+  await checkList();
+  repo.applyScanResults([]);
+  assert.deepEqual(await call("programs"), []);
+  await checkList();
+  importSnapshot(db, snapshot, "replace");
+  assert.deepEqual((await match()).items, [direct]);
+  assert.deepEqual(await call("programs?keyword=特殊功能"), [direct]);
+  const stats = (await call("health")).stats;
+  assert.deepEqual([stats.availablePrograms, stats.pendingVerifyPrograms], [1, 0]);
+  assert.throws(() => repo.getExportRecordById("unknown"), /不存在/u);
+});
+
+it("applies literal SN, Unicode, date and action filters before stable pagination", async (t) => {
+  const { call, repo, file } = await api(t);
+  file("a.zip");
+  await call("scan", "POST");
+  const [p] = repo.listPrograms();
+  assert.ok(p);
+  const r = repo.createExportRecord({ programId: p.id, serialNumber: "AB%_É", notes: "备注" });
+  for (const id of ["z", "b", "a"]) repo.insertRecord({ ...r, id, action: "reveal",
+    createdAt: id === "z" ? "2025-01-01T01:00:00+08:00" : "2024-12-31T22:00:00.000Z" });
+  const path = "records?serialNumber=" + encodeURIComponent("b%_é") + "&keyword=备注&action=reveal&to=2024-12-31";
+  assert.deepEqual((await call(path)).map((x: { id: string }) => x.id), ["a", "b", "z"]);
+  assert.deepEqual(await call(path + "&limit=1&offset=1"), [repo.getExportRecordById("b")]);
+  assert.deepEqual(await call("records?limit=0"), []);
+  for (const q of ["limit=-1", "offset=1.5", "limit=no", "from=2026-02-01&to=2025-01-01"]) {
+    await call("records?" + q, "GET", undefined, 400);
+  }
+});
+
+it("isolates queued export failures and preserves ASCII SN wildcard characters", async (t) => {
+  const { call, repo, file, out } = await api(t);
+  file("A/a.hcp");
+  await call("scan", "POST");
+  const [p] = repo.listPrograms();
+  assert.ok(p);
+  const route = "programs/" + p.id + "/export";
+  repo.updateSettings({ cleanExcludePatterns: ["*.hcp"] });
+  const [, result] = await Promise.all([
+    call(route, "POST", { cleanMode: true }, 400),
+    call(route, "POST", { cleanMode: false, serialNumber: "SN!%_1" }),
+  ]);
+  assert.equal(result.after.fileCount, 1);
+  assert.equal((await call("records?serialNumber=sn!%25_1")).length, 1);
+  assert.deepEqual(await call("records?serialNumber=sn%251"), []);
+  assert.equal(repo.listExportRecords().length, 1);
+  assert.equal(readdirSync(out).length, 1);
+  repo.createExportRecord({ programId: p.id, serialNumber: "Été" });
+  assert.equal((await call("records?serialNumber=été")).length, 1);
 });

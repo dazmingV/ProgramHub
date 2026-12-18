@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lstatSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 import { compareCodePoint, type LocalHubSettings, type ProgramRecord } from "@program-hub/core";
@@ -7,57 +8,152 @@ import { check, relativeKey } from "./validation.js";
 export type ScannedProgram = Pick<ProgramRecord,
   "relativePath" | "displayName" | "kind" | "fileCount" | "sizeBytes" | "sourceUpdatedAt">;
 
-const noise = new Set([".svn", ".git", ".ds_store", "thumbs.db"]);
+type Skips = { skippedIgnoredDirs: number; skippedSymlinks: number };
+type Fingerprint = Skips & { hash: string; entry: ScannedProgram };
+export type ScanCache = { scope: string; items: Fingerprint[] };
+type Directory = { path: string; key: string };
+type Project = Skips & { key: string; hash: string; fileCount: number; sizeBytes: number; latest: number };
 
-export function scanPrograms(settings: Pick<LocalHubSettings, "svnRootPath" | "ignoredDirs">) {
+const noise = new Set([".svn", ".git", ".ds_store", "thumbs.db"]);
+const counters = (): Skips => ({ skippedIgnoredDirs: 0, skippedSymlinks: 0 });
+const yieldLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+export async function scanPrograms(settings: Pick<LocalHubSettings, "svnRootPath" | "ignoredDirs">,
+  previous?: ScanCache) {
   const start = performance.now();
   const root = existingRoot(settings.svnRootPath);
   const ignored = new Set(settings.ignoredDirs.map(relativeKey));
-  const entries: ScannedProgram[] = [];
-  let skippedIgnoredDirs = 0;
-  let skippedSymlinks = 0;
+  const scope = JSON.stringify([root, [...ignored].sort(compareCodePoint)]);
+  const prior = new Map(previous?.scope === scope ? previous.items.map((p) => [p.entry.relativePath, p]) : []);
+  const items: Fingerprint[] = [];
+  const skips = counters();
+  let reused = 0;
+  let visitedDirs = 0;
 
-  function walk(dir: string, key: string, parent?: { count: number; size: number; latest: number }) {
-    const children = readdirSync(dir, { withFileTypes: true }).filter((item) => {
-      if (item.isSymbolicLink()) {
-        skippedSymlinks++;
-        return false;
-      }
-      if (noise.has(item.name.toLowerCase())) return false;
-      if (item.isDirectory() && ignored.has(posix.join(key, item.name.normalize("NFC")))) {
-        skippedIgnoredDirs++;
-        return false;
-      }
-      return item.isDirectory() || item.isFile();
-    });
-    // 工程内部共用统计对象，只累计文件，不再识别子程序。
-    const project = parent ?? (children.some((item) => item.isFile() && /\.hcp$/iu.test(item.name))
-      ? { count: 0, size: 0, latest: -Infinity } : undefined);
-    check(key || !project, "请将 SVN 根目录设置为工程的上级目录。");
-    for (const item of children) {
-      const path = join(dir, item.name);
-      const relativePath = posix.join(key, item.name.normalize("NFC"));
-      if (item.isDirectory()) {
-        walk(path, relativePath, project);
-      } else if (project || /\.zip$/iu.test(item.name)) {
-        const stat = lstatSync(path);
-        check(stat.isFile(), "扫描时目录已变化，请重试。");
-        if (project) {
-          project.count++;
-          project.size += stat.size;
-          project.latest = Math.max(project.latest, stat.mtimeMs);
-        } else if (stat.size > 0) {
-          entries.push({ relativePath: relativeKey(relativePath), displayName: posix.basename(relativePath),
-            kind: "zip_file", fileCount: 1, sizeBytes: stat.size, sourceUpdatedAt: stat.mtime.toISOString() });
+  function collectProject(dirPath: string, dirKey: string, totals: Project, dirs: Directory[], files: string[]) {
+    const stack: { path: string; key: string; dirs?: Directory[]; files?: string[] }[] = [
+      { path: dirPath, key: dirKey, dirs, files },
+    ];
+    while (stack.length > 0) {
+      const current = stack.pop()!;
+      let curDirs = current.dirs;
+      let curFiles = current.files;
+      if (!curDirs || !curFiles) {
+        const stat = lstatSync(current.path);
+        check(stat.isDirectory(), "扫描时目录已变化，请重试。");
+        curDirs = [];
+        curFiles = [];
+        for (const item of readdirSync(current.path, { withFileTypes: true })) {
+          if (item.isSymbolicLink()) { totals.skippedSymlinks++; continue; }
+          if (noise.has(item.name.toLowerCase())) continue;
+          if (item.isDirectory()) {
+            const relative = posix.join(current.key, item.name.normalize("NFC"));
+            if (ignored.has(relative)) { totals.skippedIgnoredDirs++; continue; }
+            curDirs.push({ path: join(current.path, item.name), key: relative });
+          } else if (item.isFile()) {
+            curFiles.push(item.name);
+          }
         }
       }
-    }
-    if (project && !parent) {
-      entries.push({ relativePath: relativeKey(key), displayName: posix.basename(key), kind: "hcp_dir",
-        fileCount: project.count, sizeBytes: project.size, sourceUpdatedAt: new Date(project.latest).toISOString() });
+      for (const name of curFiles) {
+        const stat = lstatSync(join(current.path, name));
+        check(stat.isFile(), "扫描时文件已变化，请重试。");
+        totals.fileCount++;
+        totals.sizeBytes += stat.size;
+        totals.latest = Math.max(totals.latest, stat.mtimeMs);
+      }
+      for (const sub of curDirs) stack.push(sub);
     }
   }
-  walk(root, "");
-  entries.sort((a, b) => compareCodePoint(a.relativePath, b.relativePath));
-  return { entries, skippedIgnoredDirs, skippedSymlinks, durationMs: Math.round(performance.now() - start) };
+
+  const queue: Directory[] = [{ path: root, key: "" }];
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    if (++visitedDirs % 24 === 0) await yieldLoop();
+    const { path, key } = queue[cursor]!;
+    const info = lstatSync(path);
+    check(info.isDirectory(), "扫描时目录已变化，请重试。");
+    const children = readdirSync(path, { withFileTypes: true });
+    const localSkips = counters();
+    const dirs: Directory[] = [];
+    const files: string[] = [];
+    const hcpFiles: string[] = [];
+    for (const item of children) {
+      if (item.isSymbolicLink()) { localSkips.skippedSymlinks++; continue; }
+      if (noise.has(item.name.toLowerCase())) continue;
+      if (item.isDirectory()) {
+        const relative = posix.join(key, item.name.normalize("NFC"));
+        if (ignored.has(relative)) { localSkips.skippedIgnoredDirs++; continue; }
+        dirs.push({ path: join(path, item.name), key: relative });
+      } else if (item.isFile()) {
+        files.push(item.name);
+        if (/\.hcp$/iu.test(item.name)) hcpFiles.push(item.name);
+      }
+    }
+
+    if (hcpFiles.length === 0) {
+      skips.skippedSymlinks += localSkips.skippedSymlinks;
+      skips.skippedIgnoredDirs += localSkips.skippedIgnoredDirs;
+      queue.push(...dirs);
+      for (const name of files) {
+        if (!/\.zip$/iu.test(name)) continue;
+        const stat = lstatSync(join(path, name));
+        check(stat.isFile(), "扫描时文件已变化，请重试。");
+        if (!stat.size) continue;
+        const relativePath = relativeKey(posix.join(key, name));
+        const hash = stat.size + ":" + stat.mtimeMs;
+        const old = prior.get(relativePath);
+        if (old?.hash === hash) { items.push(old); reused++; continue; }
+        items.push({ hash, ...counters(), entry: { relativePath, displayName: posix.basename(relativePath),
+          kind: "zip_file", fileCount: 1, sizeBytes: stat.size, sourceUpdatedAt: stat.mtime.toISOString() } });
+      }
+      continue;
+    }
+
+    check(key, "请将 SVN 根目录设置为工程的上级目录。");
+    const relativePath = relativeKey(key);
+    // 浅层指纹仅检查工程目录 mtime、直接子项名称及 .hcp 工程主文件，避免二扫对上万第一层文件逐一 lstat。
+    hcpFiles.sort(compareCodePoint);
+    const hcpMeta: (string | number)[] = [];
+    for (const name of hcpFiles) {
+      const stat = lstatSync(join(path, name));
+      check(stat.isFile(), "扫描时文件已变化，请重试。");
+      hcpMeta.push(name, stat.size, stat.mtimeMs);
+    }
+    const dirNames = dirs.map((dir) => dir.key).sort(compareCodePoint);
+    const fileNames = [...files].sort(compareCodePoint);
+    const hash = createHash("sha256")
+      .update(JSON.stringify([info.mtimeMs, dirNames, fileNames, hcpMeta]))
+      .digest("hex");
+
+    const old = prior.get(relativePath);
+    if (old?.hash === hash) {
+      items.push(old);
+      reused++;
+      continue;
+    }
+
+    const totals: Project = { ...localSkips, key: relativePath, hash, fileCount: 0, sizeBytes: 0, latest: -Infinity };
+    collectProject(path, key, totals, dirs, files);
+    items.push({
+      hash,
+      skippedSymlinks: totals.skippedSymlinks,
+      skippedIgnoredDirs: totals.skippedIgnoredDirs,
+      entry: {
+        relativePath,
+        displayName: posix.basename(relativePath),
+        kind: "hcp_dir",
+        fileCount: totals.fileCount,
+        sizeBytes: totals.sizeBytes,
+        sourceUpdatedAt: new Date(totals.latest).toISOString(),
+      },
+    });
+  }
+
+  items.sort((a, b) => compareCodePoint(a.entry.relativePath, b.entry.relativePath));
+  for (const item of items) {
+    skips.skippedSymlinks += item.skippedSymlinks;
+    skips.skippedIgnoredDirs += item.skippedIgnoredDirs;
+  }
+  return { entries: items.map((item) => item.entry), cache: { scope, items }, reused, ...skips,
+    durationMs: Math.round(performance.now() - start) };
 }

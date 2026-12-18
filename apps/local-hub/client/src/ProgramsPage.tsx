@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import type { ProgramRecord, StrictMatchResult } from "@program-hub/core";
 import { query, useQuery, type Hub } from "./api";
 import { Icon, kinds, labels, multiples, singles, Summary, Tags, TermSelect, time, bytes } from "./ui";
@@ -25,7 +25,7 @@ export function ProgramsPage({ hub }: { hub: Hub }) {
   };
   const result = useQuery<ProgramRecord[] | StrictMatchResult>(
     strict ? "programs/match" : "programs?" + query(flex), hub.revision,
-    strict ? strictBody : undefined, strict ? 0 : 130,
+    strict ? strictBody : undefined, strict ? 0 : 30, flex.keyword,
   );
   const data = result.data;
   const rows = Array.isArray(data) ? data : data?.items;
@@ -71,7 +71,7 @@ export function ProgramsPage({ hub }: { hub: Hub }) {
                 onClick={() => change({ [none]: !fields[none], [key]: [] })}>
                 {fields[none] ? "取消确认" : "确认为无"}</button>}</div>
             <details>
-              <summary>{values.length ? values.map((id) => hub.terms.find((t) => t.id === id)?.canonicalName).join("、")
+              <summary>{values.length ? values.map((id) => hub.termMap.get(id)?.canonicalName).join("、")
                 : strict ? fields[none] ? "已确认无" + label : "未确认" : "全部" + label}
                 <Icon name="down" size={15} /></summary>
               <Tags field={key} terms={hub.terms} values={values}
@@ -101,18 +101,7 @@ export function ProgramsPage({ hub }: { hub: Hub }) {
             <Icon name="exact" size={38} /><h2>还需确认 {missing.length} 项配置</h2>
             <p>{missing.map((kind) => labels[kind]).join("、")}</p>
             <p>功能和模块需完全一致。没有配置时，请点「确认为无」。</p>
-          </div> : rows.length ? rows.map((p) => <button key={p.id} className="program-row" onClick={() => setSelected(p.id)}>
-            <span className="tile"><Icon name={p.kind === "hcp_dir" ? "folder" : "zip"} size={22} /></span>
-            <span className="row-body">
-              <span className="row-top"><span className="kind">{p.kind === "hcp_dir" ? "汇川工程" : "ZIP"}</span>
-                <span className={p.verifyStatus === "verified" ? "verified" : "pending"}>
-                  {p.verifyStatus === "verified" ? "已核对" : "待核对"}</span>
-                {p.availability === "missing" && <span className="danger">缺失</span>}
-                <span className="meta">{p.fileCount} 个文件 · {bytes(p.sizeBytes)} · {time(p.sourceUpdatedAt)}</span>
-              </span>
-              <strong>{p.displayName}</strong>
-              <Summary config={p.config} terms={hub.terms} />
-            </span><Icon name="arrow" /></button>) :
+          </div> : rows.length ? <ProgramRows key={result.key} rows={rows} termMap={hub.termMap} select={setSelected} /> :
             <div className="empty"><Icon name="folder" size={40} />
               {!hub.settings.svnRootPath ? <><h2>建立本地程序库</h2><p>先设置 SVN 根目录、导入词典，再执行只读扫描。</p>
                 <button className="primary" onClick={hub.configure}>前往词典与设置</button></>
@@ -125,3 +114,30 @@ export function ProgramsPage({ hub }: { hub: Hub }) {
     {selected && <Review key={selected} id={selected} hub={hub} close={() => setSelected("")} />}
   </>;
 }
+
+const pageSize = 60;
+type RowProps = { termMap: Hub["termMap"]; select: (id: string) => void };
+
+function ProgramRows({ rows, termMap, select }: RowProps & { rows: readonly ProgramRecord[] }) {
+  const [limit, setLimit] = useState(pageSize);
+  return <>
+    {rows.slice(0, limit).map((p) => <ProgramRow key={p.id} p={p} termMap={termMap} select={select} />)}
+    {rows.length > limit && <button className="load-more" onClick={() => setLimit(limit + pageSize)}>
+      加载更多（剩余 {rows.length - limit} 条）</button>}
+  </>;
+}
+
+const ProgramRow = memo(function ProgramRow({ p, termMap, select }: RowProps & { p: ProgramRecord }) {
+  return <button className="program-row" onClick={() => select(p.id)}>
+    <span className="tile"><Icon name={p.kind === "hcp_dir" ? "folder" : "zip"} size={22} /></span>
+    <span className="row-body">
+      <span className="row-top"><span className="kind">{p.kind === "hcp_dir" ? "汇川工程" : "ZIP"}</span>
+        <span className={p.verifyStatus === "verified" ? "verified" : "pending"}>
+          {p.verifyStatus === "verified" ? "已核对" : "待核对"}</span>
+        {p.availability === "missing" && <span className="danger">缺失</span>}
+        <span className="meta">{p.fileCount} 个文件 · {bytes(p.sizeBytes)} · {time(p.sourceUpdatedAt)}</span>
+      </span>
+      <strong>{p.displayName}</strong>
+      <Summary config={p.config} termMap={termMap} />
+    </span><Icon name="arrow" /></button>;
+});

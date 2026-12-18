@@ -1,6 +1,6 @@
-import { useState } from "react";
-import type { DictionaryTerm, LocalHubSettings, ProgramRecord } from "@program-hub/core";
-import { request, useAction, useQuery, type Scan } from "./api";
+import { useMemo, useState } from "react";
+import type { DictionaryTerm, LocalHubSettings } from "@program-hub/core";
+import { request, useAction, useQuery, type Health, type Scan } from "./api";
 import { Feedback, Icon } from "./ui";
 import { ProgramsPage } from "./ProgramsPage";
 import { SettingsPage } from "./SettingsPage";
@@ -17,22 +17,23 @@ export function App() {
   const refresh = () => setRevision((n) => n + 1);
   const settings = useQuery<LocalHubSettings>("settings", revision);
   const terms = useQuery<DictionaryTerm[]>("dictionaries", revision);
-  const programs = useQuery<ProgramRecord[]>("programs", revision);
+  const termMap = useMemo(() => new Map(terms.data?.map((t) => [t.id, t])), [terms.data]);
+  const health = useQuery<Health>("health", revision);
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [lastScan, setLastScan] = useState<Scan | null>(null);
   const action = useAction();
   const navigate = (next: Page) => { action.clear(); setPage(next); window.scrollTo(0, 0); };
   const configure = () => navigate("settings");
-  const scan = () => action.run(async () => {
+  const scan = (full = false) => action.run(async () => {
     if (!settings.data?.svnRootPath) { configure(); throw new Error("请先填写并保存 SVN 根目录。"); }
-    const result = await request<Scan>("scan", "POST");
+    const result = await request<Scan>("scan", "POST", { full });
     setLastScan(result);
     refresh();
     if (page !== "settings") return "扫描完成，可用 " + result.totalAvailable + " 个，新增 " + result.added + " 个，缺失 " + result.missing + " 个。";
   });
-  const error = settings.error || terms.error || programs.error;
+  const error = settings.error || terms.error || health.error;
   const hub = settings.data && terms.data && {
-    settings: settings.data, terms: terms.data, revision, refresh, scan,
+    settings: settings.data, terms: terms.data, termMap, revision, refresh, scan,
     scanning: action.pending, lastScan, configure, setSettingsDirty, resetScan: () => setLastScan(null),
   };
   return <>
@@ -41,9 +42,9 @@ export function App() {
       <nav aria-label="主导航">{(Object.keys(pages) as Page[]).map((key) =>
         <button key={key} aria-current={page === key ? "page" : undefined} onClick={() => navigate(key)}>
           <Icon name={pages[key][0]} />{pages[key][1]}</button>)}</nav>
-      <div className="counts">可用 <strong>{programs.data?.length ?? "--"}</strong>
-        <i />待核对 <strong>{programs.data?.filter((p) => p.verifyStatus === "auto").length ?? "--"}</strong></div>
-      <button className="primary" disabled={!hub || action.pending || settingsDirty} onClick={scan}>
+      <div className="counts">可用 <strong>{health.data?.stats.availablePrograms ?? "--"}</strong>
+        <i />待核对 <strong>{health.data?.stats.pendingVerifyPrograms ?? "--"}</strong></div>
+      <button className="primary" disabled={!hub || action.pending || settingsDirty} onClick={() => scan()}>
         <Icon name="scan" />{action.pending ? "扫描中…" : "立即扫描"}</button>
     </div></header>
     <main className="wrap">

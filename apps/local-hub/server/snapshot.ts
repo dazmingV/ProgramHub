@@ -86,6 +86,7 @@ export function importSnapshot(db: LocalHubDatabase, input: unknown, mode: "merg
       db.sqlite.exec("DELETE FROM export_records; DELETE FROM programs;");
       db.sqlite.prepare("DELETE FROM dictionary_terms WHERE id <> ?").run(COMMON_CUSTOMER_ID);
     }
+    db.sqlite.exec("DELETE FROM settings WHERE key='scanCache'");
     repo.updateSettings(snapshot.settings);
     const terms = repo.listDictionaryTerms();
     const termIds = new Map<string, string>();

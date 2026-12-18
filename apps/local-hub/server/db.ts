@@ -33,6 +33,8 @@ export interface LocalHubDatabase {
 export interface DatabaseStats {
   readonly dictionaryTerms: number;
   readonly programs: number;
+  readonly availablePrograms: number;
+  readonly pendingVerifyPrograms: number;
   readonly programTags: number;
   readonly exportRecords: number;
 }
@@ -141,6 +143,10 @@ export const openLocalDatabase = (dbPath: string = resolveDefaultDbPath()): Loca
     sqlite.exec("PRAGMA journal_mode = WAL;");
   }
   sqlite.exec("PRAGMA busy_timeout = 5000;");
+  // SQLite 内置 lower 只处理 ASCII。保留 Unicode 搜索及旧快照带时区时间的语义。
+  sqlite.function("hub_lower", { deterministic: true }, (s) => String(s).toLowerCase());
+  sqlite.function("hub_search", { deterministic: true }, (s) => String(s).normalize("NFC").toLowerCase());
+  sqlite.function("hub_iso", { deterministic: true }, (s) => new Date(String(s)).toISOString());
   sqlite.exec(SCHEMA_SQL);
   seedDefaults(sqlite);
 
@@ -158,9 +164,17 @@ const countRows = (sqlite: DatabaseSync, table: string): number => {
   return row?.count ?? 0;
 };
 
-export const getDatabaseStats = (db: LocalHubDatabase): DatabaseStats => ({
-  dictionaryTerms: countRows(db.sqlite, "dictionary_terms"),
-  programs: countRows(db.sqlite, "programs"),
-  programTags: countRows(db.sqlite, "program_tags"),
-  exportRecords: countRows(db.sqlite, "export_records"),
-});
+export function getDatabaseStats(db: LocalHubDatabase): DatabaseStats {
+  const totals = db.sqlite.prepare(`SELECT COUNT(*) AS total,
+    SUM(CASE WHEN availability='available' THEN 1 ELSE 0 END) AS available,
+    SUM(CASE WHEN availability='available' AND verify_status='auto' THEN 1 ELSE 0 END) AS pending
+    FROM programs`).get();
+  return {
+    dictionaryTerms: countRows(db.sqlite, "dictionary_terms"),
+    programs: Number(totals?.total ?? 0),
+    availablePrograms: Number(totals?.available ?? 0),
+    pendingVerifyPrograms: Number(totals?.pending ?? 0),
+    programTags: countRows(db.sqlite, "program_tags"),
+    exportRecords: countRows(db.sqlite, "export_records"),
+  };
+}

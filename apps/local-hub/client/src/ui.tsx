@@ -66,8 +66,8 @@ export function Modal({ title, close, children, drawer = false, busy = false }: 
   </dialog>;
 }
 
-export function Summary({ config, terms }: { config: ProgramConfig; terms: readonly DictionaryTerm[] }) {
-  const lookup = (id: string) => terms.find((t) => t.id === id)?.canonicalName ?? id;
+export function Summary({ config, termMap }: { config: ProgramConfig; termMap: ReadonlyMap<string, DictionaryTerm> }) {
+  const lookup = (id: string) => termMap.get(id)?.canonicalName ?? id;
   return <span className="summary">
     {singles.map((field) => <span className={config[field] ? "tag" : "tag unknown"} key={field}
       title={labels[kinds[field]]}>{field === "customerId" && "客户 · "}

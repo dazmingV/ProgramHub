@@ -45,7 +45,7 @@ export function RecordsPage({ hub }: { hub: Hub }) {
             <small className="meta">{time(r.createdAt)}</small></div>
           <strong>{r.displayNameSnapshot}</strong>
           <p className="path">{r.relativePathSnapshot}</p>
-          <Summary config={r.configSnapshot} terms={hub.terms} />
+          <Summary config={r.configSnapshot} termMap={hub.termMap} />
           <div>备注 · {r.notes || "--"}</div>
           {r.exportPath && <div className="between output"><span className="path">{r.exportPath}</span>
             <button disabled={action.pending} onClick={() => action.run(async () => {

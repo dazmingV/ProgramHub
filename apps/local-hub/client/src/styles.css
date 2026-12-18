@@ -115,6 +115,7 @@ nav button[aria-current]::after { content: ""; position: absolute; bottom: -1px;
 .toolbar h2 { margin-right: auto; }
 .toolbar select { width: auto; min-height: 34px; font-size: 13px; padding-block: 5px; }
 .numeral { font-size: 13px; color: var(--blue); background: var(--tint); padding: 1px 9px; border-radius: 7px; }
+.load-more { display: block; margin: 16px auto; }
 .program-row {
   width: 100%; white-space: normal; text-align: left; display: grid;
   grid-template-columns: 38px minmax(0, 1fr) 18px; gap: 14px; padding: 18px 21px;

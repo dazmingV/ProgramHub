@@ -19,6 +19,7 @@ export function SettingsPage({ hub }: { hub: Hub }) {
 
 function Directories({ hub }: { hub: Hub }) {
   const [draft, setDraft] = useState(hub.settings);
+  const [full, setFull] = useState(false);
   const [ignore, setIgnore] = useState("");
   const [patterns, setPatterns] = useState(draft.cleanExcludePatterns.join("\n"));
   const action = useAction();
@@ -62,17 +63,22 @@ function Directories({ hub }: { hub: Hub }) {
       <details><summary>干净打包排除规则<Icon name="down" /></summary>
         <label>每行一条排除规则<textarea rows={5} value={patterns} onChange={(e) => setPatterns(e.target.value)} /></label>
       </details>
+      <div>
+        <label className="check"><input type="checkbox" checked={full}
+          onChange={(e) => setFull(e.target.checked)} />全量深扫</label>
+        <small>默认快速增量扫描。仅改动工程子目录内的文件时，请勾选全量深扫以刷新统计。</small>
+      </div>
       <div className="inline">
         <button className={dirty ? "primary" : ""} disabled={!dirty} onClick={save}>{action.pending ? "保存中…" : "保存设置"}</button>
         <button className={dirty ? "" : "primary"} disabled={dirty || !draft.svnRootPath}
-          onClick={() => { action.clear(); hub.scan(); }}><Icon name="scan" />{hub.scanning ? "扫描中…" : "立即只读扫描"}</button>
+          onClick={() => { action.clear(); hub.scan(full); }}><Icon name="scan" />{hub.scanning ? "扫描中…" : "立即只读扫描"}</button>
         {dirty && <small>先保存设置</small>}
       </div>
     </fieldset>
     <Feedback {...action} />
     {result && <div className="stats" role="status">
       <strong>可用 {result.totalAvailable} 个程序 · {result.durationMs} ms</strong>
-      <span>新增 {result.added} · 保留更新 {result.updated} · 缺失 {result.missing} · 忽略目录 {result.skippedIgnoredDirs} · 跳过链接 {result.skippedSymlinks}</span>
+      <span>新增 {result.added} · 保留更新 {result.updated} · 复用统计 {result.reused} · 缺失 {result.missing} · 忽略目录 {result.skippedIgnoredDirs} · 跳过链接 {result.skippedSymlinks}</span>
     </div>}
   </section>;
 }
@@ -83,9 +89,14 @@ function Dictionary({ hub }: { hub: Hub }) {
   const action = useAction();
   const items = hub.terms.filter((t) => t.kind === kind);
   const seed = () => action.run(async () => {
-    const result = await request<{ added: number; skipped: number }>("dictionaries/seed", "POST");
+    const result = await request<{ added: number; skipped: number; supplemented: number }>("dictionaries/seed", "POST");
     hub.refresh();
-    return "已新增 " + result.added + " 个词项，跳过已有 " + result.skipped + " 个。";
+    return `新增 ${result.added} 个词项，跳过已有 ${result.skipped} 个，为 ${result.supplemented} 个程序补齐标签。`;
+  });
+  const reextract = () => action.run(async () => {
+    const { supplemented } = await request<{ supplemented: number }>("programs/reextract", "POST");
+    hub.refresh();
+    return supplemented ? `已为 ${supplemented} 个程序补齐标签。` : "初筛完成，没有可补充的标签。";
   });
   const change = (term: DictionaryTerm, remove: boolean) => action.run(async () => {
     if (remove && !window.confirm("删除词项「" + term.canonicalName + "」？")) return;
@@ -106,8 +117,13 @@ function Dictionary({ hub }: { hub: Hub }) {
     <div className="tabs">{DIMENSION_KINDS.map((k) => <button key={k} aria-pressed={k === kind}
       onClick={() => { setKind(k); action.clear(); }}>{labels[k]}</button>)}</div>
     <div className="between"><span className="muted">{items.length} 个词项</span>
-      <button disabled={action.pending} onClick={() => { action.clear(); setEditor({ mode: "create", kind }); }}>
-        <Icon name="plus" />新增词项</button></div>
+      <div className="inline">
+        <button disabled={action.pending || hub.scanning} onClick={reextract}><Icon name="sync" />重新初筛</button>
+        <button disabled={action.pending} onClick={() => { action.clear(); setEditor({ mode: "create", kind }); }}>
+          <Icon name="plus" />新增词项</button>
+      </div>
+    </div>
+    <small>导入词典时自动补标。修改词项后可重新初筛，只补充本地待核对程序的缺失标签。</small>
     <Feedback {...action} />
     <div className="term-list">
       {items.map((term) => <div key={term.id} className="term-row">

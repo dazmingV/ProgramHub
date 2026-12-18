@@ -48,12 +48,10 @@ const containsAll = (haystack: readonly string[], needles: readonly string[]): b
   return needles.every((needle) => set.has(needle));
 };
 
-const matchesKeyword = (
+export const programSearchText = (
   program: ProgramRecord,
-  tokens: readonly string[],
   termNames: Readonly<Record<string, string>> | undefined,
-): boolean => {
-  if (tokens.length === 0) return true;
+): string => {
   const parts: string[] = [program.relativePath, program.displayName, program.notes];
   if (termNames !== undefined) {
     const ids = [
@@ -70,14 +68,14 @@ const matchesKeyword = (
       }
     }
   }
-  const haystack = parts.join(" ").normalize("NFC").toLocaleLowerCase();
-  return tokens.every((token) => haystack.includes(token));
+  return parts.join(" ").normalize("NFC").toLocaleLowerCase();
 };
 
 /** 灵活筛选＋多关键词检索：任意组合 6 维度条件，越选越窄。 */
 export const filterPrograms = (
   programs: readonly ProgramRecord[],
   query: FlexibleFilterQuery,
+  searchText?: ReadonlyMap<string, string>,
 ): ProgramRecord[] => {
   const keywordTokens = (query.keyword ?? "")
     .normalize("NFC")
@@ -113,7 +111,9 @@ export const filterPrograms = (
       return false;
     }
 
-    return matchesKeyword(program, keywordTokens, query.termNames);
+    if (!keywordTokens.length) return true;
+    const text = searchText?.get(program.id) ?? programSearchText(program, query.termNames);
+    return keywordTokens.every((token) => text.includes(token));
   });
 
   return sortPrograms(matched, query.sort ?? "updated_desc");

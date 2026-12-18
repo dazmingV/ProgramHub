@@ -1,4 +1,4 @@
-import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, readdirSync, writeSync } from "node:fs";
+import { constants, closeSync, fstatSync, lstatSync, openSync, readSync, readFileSync, readdirSync, writeSync } from "node:fs";
 import { basename, join, matchesGlob, posix } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
 import { compareCodePoint } from "@program-hub/core";
@@ -46,12 +46,13 @@ export function writeZip(fd: number, directory: string, include: Filter = () => 
     check(!names.has(path), "压缩包内存在重复路径。");
     names.add(path);
     const directoryEntry = path.endsWith("/");
-    const data = directoryEntry ? raw : deflateRawSync(raw);
+    const store = directoryEntry || /\.(zip|png|jpg|pdf|rar|7z)$/iu.test(path);
+    const data = store ? raw : deflateRawSync(raw, { level: 1 });
     const local = Buffer.alloc(30);
     local.writeUInt32LE(0x04034b50);
     local.writeUInt16LE(20, 4);
     local.writeUInt16LE(0x0800, 6);
-    local.writeUInt16LE(directoryEntry ? 0 : 8, 8);
+    local.writeUInt16LE(store ? 0 : 8, 8);
     local.writeUInt32LE(dosTime(date), 10);
     local.writeUInt32LE(crc32(raw), 14);
     local.writeUInt32LE(data.length, 18);
@@ -116,4 +117,24 @@ export function writeZip(fd: number, directory: string, include: Filter = () => 
   end.writeUInt32LE(start, 16);
   emit(end);
   return { before, after, archiveBytes: offset };
+}
+
+export function copyZip(fd: number, path: string, ino: number, dev: number) {
+  const input = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const buffer = Buffer.alloc(1024 * 1024);
+    const stat = fstatSync(input);
+    check(stat.isFile() && stat.ino === ino && stat.dev === dev, "复制时源文件已变化。");
+    const sizeBytes = stat.size;
+    let total = 0;
+    for (let size; (size = readSync(input, buffer)) > 0;) {
+      for (let at = 0; at < size;) at += writeSync(fd, buffer, at, size - at);
+      total += size;
+    }
+    check(total === sizeBytes, "复制时源文件已变化。");
+    const counts = { fileCount: 1, sizeBytes };
+    return { before: counts, after: counts, archiveBytes: total };
+  } finally {
+    closeSync(input);
+  }
 }

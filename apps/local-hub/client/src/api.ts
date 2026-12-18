@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import type { DictionaryTerm, ExportRecord, LocalHubSettings } from "@program-hub/core";
 
 export interface Scan {
-  added: number; updated: number; missing: number; totalAvailable: number;
+  reused: number; added: number; updated: number; missing: number; totalAvailable: number;
   skippedIgnoredDirs: number; skippedSymlinks: number; durationMs: number;
 }
 type Size = { fileCount: number; sizeBytes: number };
 export interface ExportResult {
   record: ExportRecord; exportPath: string; archiveBytes: number; before: Size; after: Size;
 }
+export type Health = { stats: Stats & { availablePrograms: number; pendingVerifyPrograms: number } };
 export type Stats = { dictionaryTerms: number; programs: number; programTags: number; exportRecords: number };
 
 export class ApiError extends Error {
@@ -41,22 +42,27 @@ const message = (error: unknown) => error instanceof Error && !(error instanceof
   ? error.message : "无法连接本地服务，请检查启动窗口。";
 
 // 查询键变化立刻隐藏上一组结果；同一查询刷新时可保留页面框架。
-export function useQuery<T>(path: string, revision = 0, body?: unknown, delay = 0) {
+export function useQuery<T>(path: string, revision = 0, body?: unknown, delay = 0, debounceKey?: string) {
+  const previous = useRef(debounceKey);
   const sequence = useRef(0);
   const key = JSON.stringify([path, body]);
   const [state, setState] = useState<{ key: string; data?: T; error?: string }>({ key: "" });
   useEffect(() => {
     const ticket = ++sequence.current;
     const [route, payload] = JSON.parse(key);
-    setState((old) => old.key === key && old.data !== undefined ? { key, data: old.data } : { key });
-    const timer = window.setTimeout(() => {
+    setState((old) => old.key === key && !old.error ? old : { key });
+    const wait = debounceKey === undefined || previous.current !== debounceKey ? delay : 0;
+    previous.current = debounceKey;
+    const load = () => {
       request<T>(route, payload === null ? "GET" : "POST", payload ?? undefined).then(
         (data) => { if (ticket === sequence.current) setState({ key, data }); },
         (error) => { if (ticket === sequence.current) setState({ key, error: message(error) }); },
       );
-    }, delay);
+    };
+    const timer = wait ? window.setTimeout(load, wait) : undefined;
+    if (!wait) queueMicrotask(() => { if (ticket === sequence.current) load(); });
     return () => { clearTimeout(timer); sequence.current++; };
-  }, [key, revision, delay]);
+  }, [key, revision, delay, debounceKey]);
   return state.key === key ? state : { key };
 }
 
@@ -87,9 +93,10 @@ export function useAction() {
 export interface Hub {
   settings: LocalHubSettings;
   terms: readonly DictionaryTerm[];
+  termMap: ReadonlyMap<string, DictionaryTerm>;
   revision: number;
   refresh: () => void;
-  scan: () => void;
+  scan: (full?: boolean) => void;
   resetScan: () => void;
   setSettingsDirty: (dirty: boolean) => void;
   scanning: boolean;

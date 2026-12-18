@@ -7,7 +7,7 @@ import { buildRevealCommand, exportProgram, revealProgram } from "./exporter.js"
 import { fixture } from "./fixture.test-helper.js";
 import { scanPrograms } from "./scanner.js";
 
-it("packages clean and complete UTF-8 archives, verifies CRC and freezes SN and tags", (t) => {
+it("packages clean and complete UTF-8 archives, verifies CRC and freezes SN and tags", async (t) => {
   const { file, repo, svn, settings } = fixture(t);
   const keep = ["程序.hcp", "代码/LD.LD", "2.ST", "3.FB", "4.hcpp", "5.xml", "6.csv"];
   const drop = ["BackUp/old.hcp", "子目录/Simulator/.hidden", "STTemp/a", "a.TMP", "b.datBAK",
@@ -16,11 +16,11 @@ it("packages clean and complete UTF-8 archives, verifies CRC and freezes SN and 
   for (const path of drop) file("中文工程/" + path, "12345".repeat(1000));
   file("中文工程/.svn/secret");
   symlinkSync(svn, join(svn, "中文工程", "loop"), "junction");
-  repo.applyScanResults(scanPrograms(settings).entries);
+  repo.applyScanResults((await scanPrograms(settings)).entries);
   const [p] = repo.listPrograms();
   assert.ok(p);
-  const clean = exportProgram(settings, p, { repository: repo, serialNumber: "  SN-01 " });
-  const full = exportProgram(settings, p, { repository: repo, cleanMode: false });
+  const clean = await exportProgram(settings, p, { repository: repo, serialNumber: "  SN-01 " });
+  const full = await exportProgram(settings, p, { repository: repo, cleanMode: false });
   assert.notEqual(full.exportPath, clean.exportPath);
   assert.equal(clean.before.fileCount, keep.length + drop.length);
   assert.equal(clean.after.fileCount, keep.length);
@@ -45,13 +45,13 @@ it("packages clean and complete UTF-8 archives, verifies CRC and freezes SN and 
   assert.equal(r?.serialNumber, "SN-01");
 });
 
-it("copies zip bytes without rewriting or overwriting", (t) => {
+it("copies zip bytes without rewriting or overwriting", async (t) => {
   const { file, repo, settings } = fixture(t);
   const source = file("资料.ZIP", "original");
-  repo.applyScanResults(scanPrograms(settings).entries);
+  repo.applyScanResults((await scanPrograms(settings)).entries);
   const [p] = repo.listPrograms();
   assert.ok(p);
-  const result = exportProgram(settings, p, { repository: repo });
+  const result = await exportProgram(settings, p, { repository: repo });
   assert.deepEqual(readFileSync(result.exportPath), readFileSync(source));
   assert.equal(result.record.cleanMode, false);
 });
@@ -59,23 +59,23 @@ it("copies zip bytes without rewriting or overwriting", (t) => {
 it("rejects escapes, symlinks, invalid SN and SVN writes before creating output", async (t) => {
   const { file, repo, settings, svn, out, root } = fixture(t);
   file("a/x.hcp");
-  repo.applyScanResults(scanPrograms(settings).entries);
+  repo.applyScanResults((await scanPrograms(settings)).entries);
   const [p] = repo.listPrograms();
   assert.ok(p);
   symlinkSync(svn, join(svn, "loop"), "junction");
   symlinkSync(svn, join(root, "redirect"), "junction");
   for (const relativePath of ["../a", join(svn, "a"), "C:\\a", "a\0", "loop/a", "a/../a"]) {
     const bad = { ...p, relativePath };
-    assert.throws(() => exportProgram(settings, bad, { repository: repo }));
+    await assert.rejects(() => exportProgram(settings, bad, { repository: repo }));
     await assert.rejects(revealProgram(settings, bad));
   }
   for (const exportRootPath of [svn, join(svn, "new"), join(root, "redirect", "new")]) {
-    assert.throws(() => exportProgram({ ...settings, exportRootPath }, p, { repository: repo }));
+    await assert.rejects(() => exportProgram({ ...settings, exportRootPath }, p, { repository: repo }));
   }
-  assert.throws(() => exportProgram(settings, p, { repository: repo, serialNumber: "a\nb" }));
+  await assert.rejects(() => exportProgram(settings, p, { repository: repo, serialNumber: "a\nb" }));
   assert.equal(existsSync(out), false);
   assert.equal(existsSync(join(svn, "new")), false);
-  assert.throws(() => exportProgram({ ...settings, cleanExcludePatterns: ["*.hcp"] }, p, { repository: repo }));
+  await assert.rejects(() => exportProgram({ ...settings, cleanExcludePatterns: ["*.hcp"] }, p, { repository: repo }));
   assert.deepEqual(readdirSync(out), []);
   assert.deepEqual(repo.listExportRecords(), []);
 });
@@ -87,15 +87,36 @@ it("constructs native reveal commands with the path in one argument", () => {
   assert.throws(() => buildRevealCommand("linux", path));
 });
 
-it("does not write through an intermediate link in the configured output path", (t) => {
+it("does not write through an intermediate link in the configured output path", async (t) => {
   const { file, repo, settings, root } = fixture(t);
   file("a.zip");
-  repo.applyScanResults(scanPrograms(settings).entries);
+  repo.applyScanResults((await scanPrograms(settings)).entries);
   const [p] = repo.listPrograms();
   assert.ok(p);
   mkdirSync(join(root, "outside", "existing"), { recursive: true });
   symlinkSync(join(root, "outside"), join(root, "link"), "junction");
-  assert.throws(() => exportProgram({ ...settings, exportRootPath: join(root, "link", "existing") },
+  await assert.rejects(() => exportProgram({ ...settings, exportRootPath: join(root, "link", "existing") },
     p, { repository: repo }), /符号链接/u);
   assert.deepEqual(readdirSync(join(root, "outside", "existing")), []);
+});
+
+it("stores compressed suffixes, yields during packaging and records the configuration at dispatch", async (t) => {
+  const { file, repo, settings } = fixture(t);
+  file("中文/主.hcp", "ld".repeat(10000));
+  file("中文/图.PNG", "raw");
+  repo.applyScanResults((await scanPrograms(settings)).entries);
+  const [p] = repo.listPrograms();
+  assert.ok(p);
+  const pending = exportProgram(settings, p, { repository: repo });
+  repo.updateProgramConfig(p.id, { customerId: "customer_common" });
+  const result = await pending;
+  assert.equal(result.record.configSnapshot.customerId, null);
+  const data = readFileSync(result.exportPath);
+  let offset = 0;
+  for (const method of [8, 0]) {
+    assert.equal(data.readUInt32LE(offset), 0x04034b50);
+    assert.equal(data.readUInt16LE(offset + 8), method);
+    offset += 30 + data.readUInt16LE(offset + 26) + data.readUInt32LE(offset + 18);
+  }
+  assert.equal(data.readUInt32LE(offset), 0x02014b50);
 });
