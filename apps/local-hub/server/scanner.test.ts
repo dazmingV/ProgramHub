@@ -22,7 +22,7 @@ it("stops discovery at HCP, counts nested files, skips metadata, ignored paths a
 it("seeds only once, preserves verified fields on rescan, disappearance and recovery", async (t) => {
   const { file, repo, settings, root, svn } = fixture(t);
   file("Easy521/标准/a.hcp");
-  assert.equal(repo.seedDefaultDictionaryTerms().added, 44);
+  assert.equal(repo.seedDefaultDictionaryTerms().added, 46);
   assert.equal(repo.seedDefaultDictionaryTerms().added, 0);
   const run = async () => repo.applyScanResults((await scanPrograms(settings)).entries);
   assert.equal((await run()).added, 1);

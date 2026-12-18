@@ -1,5 +1,11 @@
 import { useState } from "react";
-import type { DictionaryTerm, ExportRecord, ProgramConfig, ProgramRecord } from "@program-hub/core";
+import {
+  suggestCustomerCandidates,
+  type DictionaryTerm,
+  type ExportRecord,
+  type ProgramConfig,
+  type ProgramRecord,
+} from "@program-hub/core";
 import { programPath, recordLocation, request, useAction, useQuery, type ExportResult, type Hub } from "./api";
 import { bytes, Feedback, Icon, kinds, labels, Modal, multiples, singles, Tags, TermSelect, time } from "./ui";
 import { TermEditor, type Editor } from "./TermEditor";
@@ -44,6 +50,19 @@ function Details({ initial, hub, close }: Props & { initial: ProgramRecord }) {
     await request(route + "/reveal", "POST", { record: true });
     return "已在文件管理器中定位并记录取用。";
   });
+  const customerCandidates = config.customerId === null
+    ? suggestCustomerCandidates(program.relativePath, hub.terms, hub.settings.customerFolderRules)
+    : [];
+  const adoptCustomer = (canonicalName: string) => action.run(async () => {
+    const existing = hub.terms.find(
+      (term) => term.kind === "customer" && term.canonicalName.toLowerCase() === canonicalName.toLowerCase(),
+    );
+    const term = existing ?? await request<DictionaryTerm>("dictionaries", "POST", { kind: "customer", canonicalName });
+    setConfig((prev) => ({ ...prev, customerId: term.id }));
+    hub.refresh();
+    return existing ? "已选中已有客户「" + term.canonicalName + "」，请点击保存修改。"
+      : "已创建并选中客户「" + term.canonicalName + "」，请点击保存修改。";
+  });
   const dismiss = () => { if (!dirty || window.confirm("放弃尚未保存的修改？")) close(); };
 
   return <Modal drawer title="程序详情" close={dismiss} busy={action.pending}>
@@ -58,6 +77,12 @@ function Details({ initial, hub, close }: Props & { initial: ProgramRecord }) {
       <fieldset disabled={action.pending} className="stack">
         <div className="pair">{singles.map((field) => <TermSelect key={field} field={field} terms={hub.terms}
           value={config[field]} placeholder="未标注" onChange={(value) => change({ [field]: value || null })} />)}</div>
+        {customerCandidates.length > 0 && <div className="suggest-row">
+          <small>疑似客户</small>
+          <div className="choices">{customerCandidates.map((candidate) =>
+            <button type="button" key={candidate} className="token" onClick={() => adoptCustomer(candidate)}>
+              <Icon name="plus" size={13} />设为客户：{candidate}</button>)}</div>
+        </div>}
         {multiples.map((field) => <div key={field}><div className="label">{labels[kinds[field]]}
           <small>（多选）</small></div>
           <Tags terms={hub.terms} field={field} values={config[field]} onChange={(values) => change({ [field]: values })} />

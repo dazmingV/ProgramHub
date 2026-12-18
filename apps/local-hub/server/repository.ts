@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   COMMON_CUSTOMER_ID, DEFAULT_DICTIONARY_SEEDS, DIMENSION_KINDS, compareCodePoint,
-  extractProgramConfig, uniqueSorted, type DictionaryTerm, type DimensionKind,
+  extractProgramConfig, inferCustomerName, uniqueSorted, type CustomerFolderRule, type DictionaryTerm, type DimensionKind,
   type ExportAction, type ExportRecord, type LocalHubSettings, type ProgramConfig, type ProgramRecord,
 } from "@program-hub/core";
 import { DEFAULT_SETTINGS, type LocalHubDatabase } from "./db.js";
@@ -17,6 +17,14 @@ const now = () => new Date().toISOString();
 const legacyDates = new WeakMap<LocalHubDatabase, boolean>();
 const unicodeSerials = new WeakMap<LocalHubDatabase, boolean>();
 const nullableId = (id: unknown) => id === null ? null : name(id);
+
+export function parseCustomerFolderRules(input: unknown): CustomerFolderRule[] {
+  check(Array.isArray(input), "客户文件夹规则必须是数组。");
+  return input.map((item) => {
+    const rule = object(item);
+    return { pattern: name(rule.pattern), customerId: name(rule.customerId), enabled: bool(rule.enabled) };
+  });
+}
 export const actions = ["reveal", "export_zip", "record_only"] as const;
 
 export function parseConfig(input: unknown): ProgramConfig {
@@ -112,7 +120,14 @@ export class Repository {
       ignoredDirs: uniqueSorted(strings(values.ignoredDirs).map(relativeKey)),
       defaultCleanExport: bool(values.defaultCleanExport),
       cleanExcludePatterns: strings(values.cleanExcludePatterns),
+      customerFolderRules: parseCustomerFolderRules(values.customerFolderRules),
     };
+    const termKinds = new Map(this.sql.prepare("SELECT id, kind FROM dictionary_terms").all()
+      .map((row) => [String(row.id), String(row.kind)]));
+    termKinds.set(COMMON_CUSTOMER_ID, "customer");
+    for (const rule of settings.customerFolderRules) {
+      check(termKinds.get(rule.customerId) === "customer", "客户文件夹规则只能关联客户词项。");
+    }
     const update = this.sql.prepare("UPDATE settings SET value=?, updated_at=? WHERE key=?");
     const save = () => {
       for (const [key, value] of Object.entries(settings)) {
@@ -164,10 +179,22 @@ export class Repository {
 
   seedDefaultDictionaryTerms() {
     return this.transaction(() => {
-      const exists = this.sql.prepare("SELECT 1 FROM dictionary_terms WHERE id=? OR (kind=? AND canonical_name=?)");
+      const byId = this.sql.prepare("SELECT * FROM dictionary_terms WHERE id=?");
+      const byName = this.sql.prepare("SELECT 1 FROM dictionary_terms WHERE kind=? AND canonical_name=?");
+      const updateAliases = this.sql.prepare("UPDATE dictionary_terms SET aliases_json=?,updated_at=? WHERE id=?");
       let added = 0;
+      const stamp = now();
       for (const term of DEFAULT_DICTIONARY_SEEDS) {
-        if (exists.get(term.id, term.kind, term.canonicalName)) continue;
+        const row = byId.get(term.id);
+        if (row) {
+          const existing = readTerm(row);
+          const merged = [...new Set([...existing.aliases, ...term.aliases])];
+          if (merged.length > existing.aliases.length) {
+            updateAliases.run(JSON.stringify(merged), stamp, term.id);
+          }
+          continue;
+        }
+        if (byName.get(term.kind, term.canonicalName)) continue;
         this.createDictionaryTerm(term);
         added++;
       }
@@ -179,9 +206,36 @@ export class Repository {
     return this.transaction(() => this.supplementTags());
   }
 
+  // 先收集独立的客户名，再用同一份词典匹配整批路径，结果不依赖扫描顺序。
+  private programExtractor(paths: readonly string[]) {
+    const terms = this.listDictionaryTerms();
+    const rules = this.getSettings().customerFolderRules;
+    const customers = terms.filter((term) => term.kind === "customer");
+    const reserved = new Set(customers.flatMap((term) => [term.canonicalName, ...term.aliases])
+      .map((word) => word.toLowerCase()));
+    for (const rule of rules) reserved.add(rule.pattern.toLowerCase());
+
+    const names = new Set<string>();
+    for (const path of paths) {
+      const candidate = inferCustomerName(path);
+      if (!candidate || reserved.has(candidate.toLowerCase())) continue;
+      if (extractProgramConfig(path, customers, rules).customerId) continue;
+      names.add(candidate);
+      reserved.add(candidate.toLowerCase());
+    }
+    for (const canonicalName of names) {
+      const term = this.createDictionaryTerm({ kind: "customer", canonicalName });
+      customers.push(term);
+      terms.push(term);
+    }
+    return (path: string, customerOnly = false) =>
+      extractProgramConfig(path, customerOnly ? customers : terms, rules);
+  }
+
   // 与词典导入共用同一事务。只补空字段和缺少的关联，不重写原有标签或扫描时间。
   private supplementTags() {
-    const terms = this.listDictionaryTerms();
+    const programs = this.listPrograms().filter((p) => p.verifyStatus === "auto" && p.availability === "available");
+    const extract = this.programExtractor(programs.filter((p) => !p.config.customerId).map((p) => p.relativePath));
     const update = this.sql.prepare(`UPDATE programs SET
       plc_model_id=coalesce(plc_model_id, ?), machine_series_id=coalesce(machine_series_id, ?),
       tube_count_id=coalesce(tube_count_id, ?), customer_id=coalesce(customer_id, ?),
@@ -189,10 +243,9 @@ export class Repository {
     const insert = this.sql.prepare("INSERT INTO program_tags (program_id,term_id,kind) VALUES (?,?,?)");
     const stamp = now();
     let supplemented = 0;
-    for (const p of this.listPrograms()) {
-      if (p.verifyStatus !== "auto" || p.availability !== "available") continue;
+    for (const p of programs) {
       const current = p.config;
-      const found = extractProgramConfig(p.relativePath, terms);
+      const found = extract(p.relativePath);
       const features = found.featureIds.filter((id) => !current.featureIds.includes(id));
       const modules = found.moduleIds.filter((id) => !current.moduleIds.includes(id));
       const missingSingle = (["plcModelId", "machineSeriesId", "tubeCountId", "customerId"] as const)
@@ -213,21 +266,32 @@ export class Repository {
 
   applyScanResults(scanned: readonly ScannedProgram[], cache?: ScanCache) {
     return this.transaction(() => {
-      const terms = this.listDictionaryTerms();
       const stamp = now();
       const seen = new Set<string>();
       const existing = new Map(this.sql.prepare(`SELECT id,relative_path,display_name,kind,file_count,size_bytes,
-        source_updated_at,availability FROM programs`).all().map((p) => [String(p.relative_path), p]));
-      const insert = this.programWriter(true);
-      const refresh = this.sql.prepare(`UPDATE programs SET display_name=?,kind=?,file_count=?,size_bytes=?,
-        source_updated_at=?,last_scanned_at=?,availability='available',updated_at=? WHERE id=?`);
-      let added = 0;
+        source_updated_at,availability,verify_status,customer_id FROM programs`).all().map((p) => [String(p.relative_path), p]));
+      const candidates: string[] = [];
       for (const item of scanned) {
         const path = relativeKey(item.relativePath);
         if (seen.has(path)) throw new HubError(409, "归一化后存在重复程序路径。");
         seen.add(path);
         const old = existing.get(path);
+        if (!old || (old.customer_id === null && old.verify_status === "auto")) candidates.push(path);
+      }
+      const extract = this.programExtractor(candidates);
+      const insert = this.programWriter(true);
+      const fillCustomer = this.sql.prepare("UPDATE programs SET customer_id=?,updated_at=? WHERE id=? AND customer_id IS NULL");
+      const refresh = this.sql.prepare(`UPDATE programs SET display_name=?,kind=?,file_count=?,size_bytes=?,
+        source_updated_at=?,last_scanned_at=?,availability='available',updated_at=? WHERE id=?`);
+      let added = 0;
+      for (const item of scanned) {
+        const path = relativeKey(item.relativePath);
+        const old = existing.get(path);
         if (old) {
+          if (old.customer_id === null && old.verify_status === "auto") {
+            const { customerId } = extract(path, true);
+            if (customerId) fillCustomer.run(customerId, stamp, String(old.id));
+          }
           if (old.availability !== "available" || old.display_name !== item.displayName || old.kind !== item.kind ||
               old.file_count !== item.fileCount || old.size_bytes !== item.sizeBytes ||
               old.source_updated_at !== item.sourceUpdatedAt) {
@@ -237,7 +301,7 @@ export class Repository {
           existing.delete(path);
         } else {
           insert({ ...item, relativePath: path, id: randomUUID(), verifyStatus: "auto",
-            availability: "available", config: extractProgramConfig(path, terms), notes: "",
+            availability: "available", config: extract(path), notes: "",
             lastScannedAt: stamp, createdAt: stamp, updatedAt: stamp });
           added++;
         }

@@ -9,7 +9,7 @@ const group = (kind: DimensionKind, rows: [string, string, ...string[]][]): Dict
 
 export const DEFAULT_DICTIONARY_SEEDS: readonly DictionaryTerm[] = [
   ...group("plc_model", [
-    ["plc_easy320", "Easy320", "Easy 320", "Easy-320"],
+    ["plc_easy320", "Easy320", "Easy 320", "Easy-320", "Esay320"],
     ["plc_easy521", "Easy521", "Easy 521", "Easy-521"],
     ["plc_easy522", "Easy522", "Easy 522", "Easy-522"],
     ["plc_h5u", "H5U", "H5-U"],
@@ -30,7 +30,8 @@ export const DEFAULT_DICTIONARY_SEEDS: readonly DictionaryTerm[] = [
   ]),
   ...group("customer", [[COMMON_CUSTOMER_ID, "通用", "标准", "通用程序"]]),
   ...group("feature", [
-    ["feat_swing", "伺服摆布", "摆布伺服"], ["feat_zero", "机械零位", "机械零点"],
+    ["feat_swing", "伺服摆布", "摆布伺服", "雷赛伺服直连摆布", "摆布", "智能摆布"],
+    ["feat_zero", "机械零位", "机械零点", "零位"],
     ["feat_out", "伺服出布", "出布伺服"], ["feat_lift", "伺服提布", "提布伺服"],
     ["feat_spray", "伺服花洒", "花洒伺服"], ["feat_alkali", "伺服加碱", "加碱伺服"],
     ["feat_trough", "布槽调节", "布槽调整"], ["feat_pressure", "喷嘴压力"],
@@ -38,9 +39,12 @@ export const DEFAULT_DICTIONARY_SEEDS: readonly DictionaryTerm[] = [
     ["feat_manual", "手动找布头", "手动寻布头"],
   ]),
   ...group("module", [
-    ["mod_inovance_servo", "汇川伺服"], ["mod_leadshine_servo", "雷赛伺服"],
-    ["mod_valve", "汇川阀岛"], ["mod_etc", "实点ETC耦合器", "实点 ETC 耦合器"],
-    ["mod_point", "点控通讯阀", "点控通信阀"], ["mod_485", "485通讯阀", "485通信阀"],
+    ["mod_inovance_servo", "汇川伺服"], ["mod_leadshine_servo", "雷赛伺服", "雷赛摆布", "雷赛"],
+    ["mod_valve", "汇川阀岛"], ["mod_airtac_valve", "亚德客阀岛"],
+    ["mod_md800", "汇川MD800变频器", "汇川MD800", "MD800"],
+    ["mod_etc", "实点ETC耦合器", "实点 ETC 耦合器", "EC实点IO"],
+    ["mod_point", "点控通讯阀", "点控通信阀", "点控电磁阀", "点控通讯"],
+    ["mod_485", "485通讯阀", "485通信阀", "485阀", "阀485", "485点控阀"],
     ["mod_speed", "主泵转速表"], ["mod_energy", "电能消耗通讯", "电能消耗通信"],
   ]),
 ];

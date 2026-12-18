@@ -114,13 +114,14 @@ nav button[aria-current]::after { content: ""; position: absolute; bottom: -1px;
 .message-item { display: grid; gap: 3px; padding: 10px 16px; font-size: 13px; border-top: 1px solid var(--line); }
 .message-item small { font-size: 12px; }
 .toast {
-  position: fixed; right: 24px; bottom: 24px; z-index: 40; max-width: min(420px, 90vw);
+  position: fixed; right: 24px; top: 82px; z-index: 40; max-width: min(420px, 90vw);
+  pointer-events: none;
   background: var(--tint); color: #174faf; border: 1px solid #c5d9fb; border-radius: 10px;
   padding: 11px 16px; font-size: 14px; box-shadow: 0 8px 24px #0b244326;
   animation: toast-in .25s ease, toast-out .5s ease 4.5s forwards;
 }
-@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-@keyframes toast-out { to { opacity: 0; transform: translateY(8px); } }
+@keyframes toast-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+@keyframes toast-out { to { opacity: 0; transform: translateY(-8px); } }
 .counts { color: var(--muted); font-size: 13px; gap: 6px; white-space: nowrap; }
 .counts strong { color: var(--ink); font-size: 16px; }
 .page-head { margin: 26px 0 20px; gap: 24px; min-height: 42px; }
@@ -202,6 +203,8 @@ nav button[aria-current]::after { content: ""; position: absolute; bottom: -1px;
 .choice:has(:checked) { color: var(--blue); border-color: #a6c6ff; background: var(--tint); }
 .choice input { flex: none; }
 button.token { min-height: 28px; white-space: normal; border: 0; max-width: 100%; }
+.suggest-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: -4px; }
+.suggest-row .choices { margin-top: 0; }
 .directory { field-sizing: content; overflow-wrap: anywhere; resize: vertical; }
 .settings-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 20px; }
 .sync { grid-column: 1/-1; }

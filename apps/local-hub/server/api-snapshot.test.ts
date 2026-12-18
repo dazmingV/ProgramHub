@@ -60,7 +60,7 @@ it("serves settings and dictionary CRUD, rejects malformed requests and protects
   }
   await call("dictionaries/customer_common", "DELETE", undefined, 400);
   await call("dictionaries/seed", "POST");
-  assert.equal((await call("dictionaries")).length, 45);
+  assert.equal((await call("dictionaries")).length, 47);
   await call("programs/absent", "GET", undefined, 404);
   await call("programs?sort=bad", "GET", undefined, 400);
   await call("programs/match", "POST", { featureIds: 1 }, 400);
@@ -369,4 +369,101 @@ it("isolates queued export failures and preserves ASCII SN wildcard characters",
   assert.equal(readdirSync(out).length, 1);
   repo.createExportRecord({ programId: p.id, serialNumber: "Été" });
   assert.equal((await call("records?serialNumber=été")).length, 1);
+});
+
+it("applies customer folder rules during scan, reextract and snapshot sync, and validates customer targets", async (t) => {
+  const { call, file, repo, settings, db } = await api(t);
+  file("Easy320/江苏华峰/工程/a.hcp");
+  file("Easy320/普通工程/a.hcp");
+  const term = await call("dictionaries", "POST", { kind: "customer", canonicalName: "江苏华峰" });
+  const feature = await call("dictionaries", "POST", { kind: "feature", canonicalName: "临时功能" });
+  await call("settings", "PUT", { customerFolderRules: [{ pattern: "江苏华峰", customerId: feature.id, enabled: true }] }, 400);
+  await call("settings", "PUT", { customerFolderRules: [{ pattern: "", customerId: term.id, enabled: true }] }, 400);
+  await call("settings", "PUT", { customerFolderRules: [{ pattern: "江苏华峰", customerId: term.id, enabled: true }] });
+  assert.deepEqual((await call("settings")).customerFolderRules,
+    [{ pattern: "江苏华峰", customerId: term.id, enabled: true }]);
+  await call("scan", "POST");
+  const programs = repo.listPrograms();
+  const matched = programs.find((p) => p.relativePath.includes("江苏华峰"));
+  const normal = programs.find((p) => p.relativePath.includes("普通工程"));
+  assert.equal(matched?.config.customerId, term.id);
+  assert.equal(normal?.config.customerId, null);
+  // 新规则对已入库程序可由「重新初筛」补标，仅补空白客户。
+  repo.updateSettings({ customerFolderRules: [{ pattern: "普通工程", customerId: term.id, enabled: true }] });
+  const { supplemented } = repo.reextractPrograms();
+  assert.ok(supplemented >= 1);
+  assert.equal(repo.getProgramById(normal!.id).config.customerId, term.id);
+  // 快照导出带入规则，旧快照缺省字段可以导入。
+  const snapshot = exportSnapshot(db);
+  assert.deepEqual(snapshot.settings.customerFolderRules, repo.getSettings().customerFolderRules);
+  const dest = fixture(t);
+  importSnapshot(dest.db, snapshot, "merge");
+  assert.deepEqual(dest.repo.getSettings().customerFolderRules, repo.getSettings().customerFolderRules);
+  const oldSettings = Object.fromEntries(Object.entries(snapshot.settings)
+    .filter(([key]) => key !== "customerFolderRules"));
+  assert.doesNotThrow(() => importSnapshot(dest.db, { ...snapshot, settings: oldSettings }, "merge"));
+  assert.deepEqual(dest.repo.getSettings().customerFolderRules, []);
+  void settings;
+});
+
+it("discovers customers without rules, reuses their IDs and fills existing blank labels", async (t) => {
+  const { call, file, repo, db } = await api(t);
+  const folder = "Easy320/江苏华峰";
+  file(folder + "/江苏华峰easy320（UFH_1-2T）＋485阀/主.hcp");
+  file(folder + "/另一个版本.zip");
+  await call("scan", "POST");
+  const customer = repo.listDictionaryTerms().find((term) => term.canonicalName === "江苏华峰");
+  assert.ok(customer);
+  assert.equal(customer.kind, "customer");
+  const filter = "programs?customerScope=selected_only&customerId=" + customer.id;
+  assert.equal((await call(filter)).length, 2);
+  const [first, second] = repo.listPrograms();
+  assert.ok(first && second);
+  repo.updateProgramConfig(first.id, { customerId: null, notes: "保留备注" });
+  repo.updateProgramConfig(second.id, { customerId: "customer_common" });
+  const saved = repo.createExportRecord({ programId: first.id });
+  await call("scan", "POST");
+  assert.equal(repo.getProgramById(first.id).config.customerId, customer.id);
+  assert.equal(repo.getProgramById(first.id).notes, "保留备注");
+  assert.equal(repo.getProgramById(second.id).config.customerId, "customer_common");
+  assert.deepEqual(repo.getExportRecordById(saved.id), saved);
+  assert.equal((await call(filter)).length, 1);
+  repo.updateProgramConfig(first.id, { customerId: null });
+  repo.deleteDictionaryTerm(customer.id);
+  assert.equal((await call("programs/reextract", "POST")).supplemented, 1);
+  assert.equal((await call("programs/reextract", "POST")).supplemented, 0);
+  const customers = repo.listDictionaryTerms().filter((term) => term.canonicalName === "江苏华峰");
+  assert.equal(customers.length, 1);
+  const dest = fixture(t);
+  importSnapshot(dest.db, exportSnapshot(db), "replace");
+  assert.equal(dest.repo.getProgramById(first.id).config.customerId, customers[0]?.id);
+});
+
+it("respects aliases, disabled customers, explicit rules and legacy protected programs", async (t) => {
+  const { call, file, repo } = await api(t);
+  const customer = repo.createDictionaryTerm({ kind: "customer", canonicalName: "甲方", aliases: ["广东甲厂"] });
+  repo.createDictionaryTerm({ kind: "customer", canonicalName: "江苏乙厂", enabled: false });
+  repo.updateSettings({ customerFolderRules: [{ pattern: "河北丙厂", customerId: customer.id, enabled: true }] });
+  for (const name of ["广东甲厂", "江苏乙厂", "河北丙厂"]) file("Easy521/" + name + "/程序.zip");
+  await call("scan", "POST");
+  const rows = repo.listPrograms();
+  for (const p of rows) assert.equal(p.config.customerId, p.relativePath.includes("江苏乙厂") ? null : customer.id);
+  const [p] = rows;
+  assert.ok(p);
+  repo.updateProgramConfig(p.id, { customerId: null, verifyStatus: "verified" });
+  await call("scan", "POST");
+  await call("programs/reextract", "POST");
+  assert.equal(repo.getProgramById(p.id).config.customerId, null);
+  assert.equal(repo.listDictionaryTerms().filter((term) => term.kind === "customer").length, 3);
+});
+
+it("uses newly inferred names in the same batch independent of path order", async (t) => {
+  const { call, file } = await api(t);
+  file("A/ASH_江苏华峰_1T.zip");
+  file("Z/江苏华峰/工程/main.hcp");
+  await call("scan", "POST");
+  const [one, two] = await call("programs");
+  assert.ok(one.config.customerId);
+  assert.equal(one.config.customerId, two.config.customerId);
+  assert.equal((await call("programs/reextract", "POST")).supplemented, 0);
 });
