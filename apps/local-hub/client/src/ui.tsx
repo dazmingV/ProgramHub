@@ -18,6 +18,7 @@ const paths = {
   sync: "M4 10V5h5M20 14v5h-5M4 6a10 10 0 0 1 16 3M20 18a10 10 0 0 1-16-3",
   book: "M5 20V5a2 2 0 0 1 2-2h12v15H7a2 2 0 0 0 0 4h12M9 8h6",
   exact: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+  bell: "M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0",
 };
 export function Icon({ name, size = 17 }: { name: keyof typeof paths; size?: number }) {
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none"
@@ -41,6 +42,14 @@ export const bytes = (n: number) => {
 };
 export const toggle = (values: readonly string[], id: string) =>
   values.includes(id) ? values.filter((v) => v !== id) : [...values, id];
+
+export function Toast({ text, onDone }: { text: string; onDone: () => void }) {
+  useEffect(() => {
+    const timer = window.setTimeout(onDone, 5000);
+    return () => clearTimeout(timer);
+  }, [text, onDone]);
+  return <div className="toast" role="status">{text}</div>;
+}
 
 export function Feedback({ error, notice }: { error?: string; notice?: string }) {
   if (error) return <div className="error" role="alert">{error}</div>;

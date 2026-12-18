@@ -1,10 +1,13 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DictionaryTerm, LocalHubSettings } from "@program-hub/core";
 import { request, useAction, useQuery, type Health, type Scan } from "./api";
-import { Feedback, Icon } from "./ui";
+import { Feedback, Icon, Toast } from "./ui";
 import { ProgramsPage } from "./ProgramsPage";
 import { SettingsPage } from "./SettingsPage";
 import { RecordsPage } from "./RecordsPage";
+
+type Message = { id: number; text: string; time: string };
+const clock = () => new Date().toLocaleTimeString("sv-SE").slice(0, 5);
 
 const pages = {
   programs: ["grid", "程序库"], settings: ["settings", "词典与设置"], records: ["history", "SN 取用记录"],
@@ -22,6 +25,32 @@ export function App() {
   const stats = health.data?.stats;
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [lastScan, setLastScan] = useState<Scan | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [unread, setUnread] = useState(0);
+  const [openMessages, setOpenMessages] = useState(false);
+  const [toast, setToast] = useState<Message | null>(null);
+  const nextMessageId = useRef(1);
+  const messagesRef = useRef<HTMLDivElement>(null);
+  const dismissToast = useCallback(() => setToast(null), []);
+  function notify(text: string) {
+    const item = { id: nextMessageId.current++, text, time: clock() };
+    setMessages((list) => [item, ...list]);
+    setToast(item);
+    if (!openMessages) setUnread((n) => n + 1);
+  }
+  useEffect(() => {
+    if (!openMessages) return;
+    const onPointer = (e: PointerEvent) => {
+      if (!messagesRef.current?.contains(e.target as Node)) setOpenMessages(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpenMessages(false); };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [openMessages]);
   const action = useAction();
   const navigate = (next: Page) => { action.clear(); setPage(next); window.scrollTo(0, 0); };
   const configure = () => navigate("settings");
@@ -30,7 +59,7 @@ export function App() {
     const result = await request<Scan>("scan", "POST", { full });
     setLastScan(result);
     refresh();
-    if (page !== "settings") return "扫描完成，可用 " + result.totalAvailable + " 个，新增 " + result.added + " 个，缺失 " + result.missing + " 个。";
+    notify("扫描完成，可用 " + result.totalAvailable + " 个，新增 " + result.added + " 个，缺失 " + result.missing + " 个。");
   });
   const error = settings.error || terms.error || health.error;
   const hub = settings.data && terms.data && {
@@ -43,6 +72,20 @@ export function App() {
       <nav aria-label="主导航">{(Object.keys(pages) as Page[]).map((key) =>
         <button key={key} aria-current={page === key ? "page" : undefined} onClick={() => navigate(key)}>
           <Icon name={pages[key][0]} />{pages[key][1]}</button>)}</nav>
+      <div className="messages-wrap" ref={messagesRef}>
+        <button className="messages" aria-label={"消息" + (unread ? "，" + unread + " 条未读" : "")}
+          aria-expanded={openMessages} onClick={() => { setOpenMessages((open) => !open); setUnread(0); }}>
+          <Icon name="bell" />消息
+          {unread > 0 && <span className="message-badge">{unread}</span>}
+        </button>
+        {openMessages && <div className="messages-panel" role="region" aria-label="消息列表">
+          <div className="between messages-head"><strong>消息</strong>
+            {messages.length > 0 && <button className="link" onClick={() => setMessages([])}>清空</button>}</div>
+          {messages.length === 0 ? <p className="muted messages-empty">暂无消息</p>
+            : messages.map((m) => <div className="message-item" key={m.id}>
+              <span>{m.text}</span><small className="muted">{m.time}</small></div>)}
+        </div>}
+      </div>
       <div className="counts">{stats?.availablePrograms === undefined ? "程序总数" : "可用程序"}
         <strong>{stats?.availablePrograms ?? stats?.programs ?? "--"}</strong></div>
       <button className="primary" disabled={!hub || action.pending || settingsDirty} onClick={() => scan()}>
@@ -55,5 +98,6 @@ export function App() {
         : page === "settings" ? <SettingsPage hub={hub} />
         : page === "records" ? <RecordsPage hub={hub} /> : <ProgramsPage hub={hub} />}
     </main>
+    {toast && <Toast key={toast.id} text={toast.text} onDone={dismissToast} />}
   </>;
 }
