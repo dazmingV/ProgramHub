@@ -8,6 +8,7 @@ import {
   matchProgramsStrict,
   normalizeRelativePath,
   normalizeSerialNumber,
+  programSearchText,
   type ProgramRecord,
 } from "../src/index.js";
 
@@ -154,6 +155,19 @@ describe("matchProgramsStrict", () => {
 });
 
 describe("filterPrograms", () => {
+  it("uses locale-independent lowercase for both indexed text and search tokens", (t) => {
+    const lower = String.prototype.toLocaleLowerCase;
+    t.mock.method(String.prototype, "toLocaleLowerCase", function (this: string) {
+      return lower.call(this, "tr");
+    });
+    const program = makeProgram({ notes: "INVERTER Cafe\u0301" });
+    const text = programSearchText(program, undefined);
+    assert.ok(text.includes("inverter café"));
+    const index = new Map([[program.id, text]]);
+    assert.deepEqual(filterPrograms([program], { keyword: "INVERTER CAFÉ" }, index), [program]);
+    assert.deepEqual(filterPrograms([program], { keyword: "inverter café" }), [program]);
+  });
+
   it("supports partial dimensions, keyword search over term names, and missing toggle", () => {
     const p1 = makeProgram({ id: "p1", verifyStatus: "verified" });
     const p2 = makeProgram({

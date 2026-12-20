@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "node:test";
-import { buildRevealCommand, exportProgram, revealProgram } from "./exporter.js";
+import { buildRevealCommand, exportProgram, revealFile, revealProgram } from "./exporter.js";
+import { HubError } from "./validation.js";
 import { fixture } from "./fixture.test-helper.js";
 import { scanPrograms } from "./scanner.js";
 
@@ -83,8 +84,32 @@ it("rejects escapes, symlinks, invalid SN and SVN writes before creating output"
 it("constructs native reveal commands with the path in one argument", () => {
   const path = "A B/中文&程序";
   assert.deepEqual(buildRevealCommand("darwin", path), { command: "open", args: ["-R", path] });
-  assert.deepEqual(buildRevealCommand("win32", path), { command: "explorer.exe", args: ["/select," + path] });
+  const winPath = "C:\\A B\\中文,程序&测试.zip";
+  assert.deepEqual(buildRevealCommand("win32", winPath), { command: "explorer.exe", args: ['/select,"' + winPath + '"'] });
+  assert.throws(() => buildRevealCommand("win32", 'C:\\bad"name'));
   assert.throws(() => buildRevealCommand("linux", path));
+});
+
+it("accepts only an unsignalled Explorer exit 1 and quotes the path without a shell", async () => {
+  const path = "C:\\工 程\\a,b.zip";
+  const result = await revealFile(path, "win32", async (command, args, options) => {
+    assert.equal(command, "explorer.exe");
+    assert.deepEqual(args, ['/select,"' + path + '"']);
+    assert.deepEqual(options, { shell: false, windowsVerbatimArguments: true });
+    throw Object.assign(new Error(), { code: 1, signal: null });
+  });
+  assert.deepEqual(result, { revealed: true });
+});
+
+it("still reports launch failures, killed or unexpected exits and macOS exit 1", async () => {
+  for (const [platform, error] of [
+    ["win32", { code: "ENOENT" }], ["win32", { code: "EACCES" }], ["win32", { code: "1" }],
+    ["win32", { code: 1, signal: "SIGTERM" }], ["win32", { code: 1, killed: true }],
+    ["win32", { code: 2 }], ["darwin", { code: 1 }],
+  ] as const) {
+    await assert.rejects(revealFile("file", platform, async () => { throw Object.assign(new Error(), error); }),
+      (e) => e instanceof HubError && e.status === 500 && e.message === "无法启动系统文件管理器。");
+  }
 });
 
 it("does not write through an intermediate link in the configured output path", async (t) => {

@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { extname, resolve, sep } from "node:path";
+import { finished } from "node:stream/promises";
 
 import {
   type FlexibleFilterQuery, type StrictMatchQuery,
@@ -194,33 +195,63 @@ async function route(req: IncomingMessage, url: URL, options: LocalHubServerOpti
   throw new HubError(404, "接口不存在。");
 }
 
-export const createLocalHubServer = (options: LocalHubServerOptions): Server => {
+export const createLocalHubServer = (options: LocalHubServerOptions): Server & { shutdown(): Promise<void> } => {
   const queue = new ZipQueue();
   const pending = new Set<Promise<unknown>>();
-  let stopping = false;
+  let stopping: Promise<void> | undefined;
+  let scanning = false;
+
+  async function drain(response?: ServerResponse) {
+    // 浏览器断开后，已开始的扫描、定位和打包仍需完成落库。
+    await Promise.allSettled(pending);
+    if (response && !response.destroyed) {
+      response.setHeader("Connection", "close");
+      sendJson(response, 200, { stopped: true });
+      // Node 24 的 close 也会清理空闲连接，先发完确认响应。客户端提前断开时仍要关服。
+      await finished(response, { cleanup: true }).catch(() => {});
+    }
+    if (!server.listening) return;
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeIdleConnections();
+    });
+  }
+
+  function shutdown(response?: ServerResponse) {
+    return stopping ??= drain(response);
+  }
+
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname.startsWith("/api/")) {
         checkLocalRequest(req);
-        if (stopping) throw new HubError(409, "本地服务正在关闭。");
+        if (stopping) {
+          req.resume();
+          res.setHeader("Connection", "close");
+          throw new HubError(409, "本地服务正在关闭。");
+        }
         if (req.method === "POST" && url.pathname === "/api/shutdown") {
           check(req.headers.origin && /^application\/json(?:;|$)/iu.test(req.headers["content-type"] ?? ""),
             "请从本机程序中心页面关闭服务。");
           check((await readBody(req)).confirm === true, "请确认关闭本地服务。");
           if (stopping) throw new HubError(409, "本地服务正在关闭。");
-          stopping = true;
-          // 即使浏览器已断开，也要等扫描、导出等操作完成落库。
-          await Promise.allSettled(pending);
-          res.setHeader("Connection", "close");
-          server.close();
-          sendJson(res, 200, { stopped: true });
+          await shutdown(res);
           return;
         }
+        const isScan = req.method === "POST" && url.pathname === "/api/scan";
+        if (isScan && scanning) {
+          req.resume();
+          throw new HubError(409, "正在扫描中，请稍候。");
+        }
+        if (isScan) scanning = true;
         const task = route(req, url, options, queue);
         pending.add(task);
         try { sendJson(res, 200, await task); }
-        finally { pending.delete(task); }
+        finally {
+          pending.delete(task);
+          if (isScan) scanning = false;
+        }
         return;
       }
       if (req.method === "GET" && options.staticDir && tryServeStatic(url.pathname, options.staticDir, res)) return;
@@ -233,5 +264,5 @@ export const createLocalHubServer = (options: LocalHubServerOptions): Server => 
   });
   if (options.staticDir) server.once("listening", () => queue.start());
   server.once("close", () => queue.close());
-  return server;
+  return Object.assign(server, { shutdown: () => shutdown() });
 };

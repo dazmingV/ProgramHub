@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readdirSync, symlinkSync } from "node:fs";
+import { Agent, get, request } from "node:http";
 import { join } from "node:path";
 import { once } from "node:events";
 import { it, type TestContext } from "node:test";
@@ -74,6 +75,82 @@ it("only shuts down on a confirmed same-origin JSON POST and drains active opera
   await closed;
   assert.equal(server.listening, false);
   assert.equal(repo.listExportRecords().length, 1);
+});
+
+it("flushes the shutdown response and releases idle connections without a keep-alive timeout", { timeout: 4000 }, async (t) => {
+  const { server, base } = await api(t);
+  server.keepAliveTimeout = 30000;
+  const agent = new Agent({ keepAlive: true });
+  t.after(() => agent.destroy());
+  const idle = get(base + "health", { agent });
+  const [response] = await once(idle, "response");
+  const socket = response.socket;
+  const disconnected = once(socket, "close");
+  response.resume();
+  await once(response, "end");
+  assert.equal(socket.destroyed, false);
+  const closed = once(server, "close");
+  const result = await fetch(base + "shutdown", {
+    method: "POST", headers: { origin: new URL(base).origin, "content-type": "application/json" },
+    body: JSON.stringify({ confirm: true }),
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get("connection"), "close");
+  assert.deepEqual(await result.json(), { stopped: true });
+  await Promise.all([closed, disconnected]);
+});
+
+it("shares one shutdown promise across signals and waits for the active record", { timeout: 5000 }, async (t) => {
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const { server, call, repo, file } = await api(t, () => {
+    entered.resolve();
+    return gate.promise;
+  });
+  file("标准/main.hcp");
+  await call("scan", "POST");
+  const [program] = await call("programs");
+  const reveal = call("programs/" + program.id + "/reveal", "POST", { record: true });
+  await entered.promise;
+  const close = t.mock.method(server, "close");
+  try {
+    const first = server.shutdown();
+    assert.equal(server.shutdown(), first);
+    assert.equal((await call("health", "GET", undefined, 409)).error, "本地服务正在关闭。");
+    assert.equal(close.mock.callCount(), 0);
+    gate.resolve();
+    await first;
+    assert.equal(server.shutdown(), first);
+    assert.equal(close.mock.callCount(), 1);
+    assert.equal(server.listening, false);
+    assert.equal(repo.listExportRecords().length, 1);
+  } finally {
+    gate.resolve();
+    await reveal;
+  }
+});
+
+it("rejects overlapping scans per server and releases the guard after failure or success", async (t) => {
+  const { base, call, server } = await api(t);
+  const other = await api(t);
+  // 暂缓发送第一份请求体，确保两次请求重叠，不依赖磁盘遍历耗时。
+  const started = once(server, "request");
+  const first = request(base + "scan", { method: "POST" });
+  const response = once(first, "response");
+  first.write('{"full":');
+  await started;
+  try {
+    const conflict = await call("scan", "POST", { full: true }, 409);
+    assert.equal(conflict.error, "正在扫描中，请稍候。");
+    await other.call("scan", "POST");
+  } finally {
+    first.end('"invalid"}');
+    const [failed] = await response;
+    failed.resume();
+    assert.equal(failed.statusCode, 400);
+  }
+  await call("scan", "POST");
+  await call("scan", "POST", { full: true });
 });
 
 it("serves settings and dictionary CRUD, rejects malformed requests and protects common", async (t) => {

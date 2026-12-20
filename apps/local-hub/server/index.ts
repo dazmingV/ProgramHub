@@ -12,8 +12,8 @@ const staticDir = resolve(import.meta.dirname, "../client");
 const server = createLocalHubServer({ db, staticDir });
 
 server.once("close", () => db.close());
-process.on("SIGINT", () => server.close());
-process.on("SIGTERM", () => server.close());
+process.on("SIGINT", () => server.shutdown());
+process.on("SIGTERM", () => server.shutdown());
 
 server.on("error", (error: NodeJS.ErrnoException) => {
   if (error.code === "EADDRINUSE") {

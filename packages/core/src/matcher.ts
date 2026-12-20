@@ -68,7 +68,7 @@ export const programSearchText = (
       }
     }
   }
-  return parts.join(" ").normalize("NFC").toLocaleLowerCase();
+  return parts.join(" ").normalize("NFC").toLowerCase();
 };
 
 /** 灵活筛选＋多关键词检索：任意组合 6 维度条件，越选越窄。 */
@@ -80,7 +80,7 @@ export const filterPrograms = (
   const keywordTokens = (query.keyword ?? "")
     .normalize("NFC")
     .trim()
-    .toLocaleLowerCase()
+    .toLowerCase()
     .split(/\s+/u)
     .filter(Boolean);
 

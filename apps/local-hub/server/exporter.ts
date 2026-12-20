@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileException, type ExecFileOptions } from "node:child_process";
 import {
   closeSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, unlinkSync,
 } from "node:fs";
@@ -13,7 +13,11 @@ import type { ZipJob, ZipReply, ZipStats } from "./zip-worker.js";
 
 export function buildRevealCommand(platform: string, targetPath: string) {
   if (platform === "darwin") return { command: "open", args: ["-R", targetPath] };
-  if (platform === "win32") return { command: "explorer.exe", args: ["/select," + targetPath] };
+  if (platform === "win32") {
+    // Explorer 解析 /select, 后的路径，保留参数分隔符，只给路径加引号。
+    check(!targetPath.includes('"'), "定位路径含无效字符。");
+    return { command: "explorer.exe", args: ['/select,"' + targetPath + '"'] };
+  }
   throw new HubError(400, "仅支持在 macOS 或 Windows 上定位。");
 }
 
@@ -47,12 +51,16 @@ export async function revealExportRecord(
   return reveal(target);
 }
 
-async function revealFile(path: string) {
-  const { command, args } = buildRevealCommand(process.platform, path);
+export async function revealFile(path: string, platform: NodeJS.Platform = process.platform,
+  run: (command: string, args: string[], options: ExecFileOptions) => Promise<unknown> = promisify(execFile)) {
+  const { command, args } = buildRevealCommand(platform, path);
   try {
-    await promisify(execFile)(command, args, { shell: false });
-  } catch {
-    throw new HubError(500, "无法启动系统文件管理器。");
+    await run(command, args, { shell: false, windowsVerbatimArguments: platform === "win32" });
+  } catch (error) {
+    const exit = error as ExecFileException | null;
+    if (platform !== "win32" || command !== "explorer.exe" || exit?.code !== 1 || exit.signal || exit.killed) {
+      throw new HubError(500, "无法启动系统文件管理器。");
+    }
   }
   return { revealed: true };
 }
