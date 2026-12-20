@@ -8,19 +8,20 @@ import { fixture } from "./fixture.test-helper.js";
 import { exportSnapshot, importSnapshot } from "./snapshot.js";
 import { scanPrograms } from "./scanner.js";
 
-async function api(t: TestContext) {
+async function api(t: TestContext, beforeReveal?: () => Promise<void>) {
   const ctx = fixture(t);
   const reveals: string[] = [];
   const server = createLocalHubServer({
     revealFile: async (path) => { reveals.push(path); return { revealed: true }; },
     db: ctx.db, reveal: async (_, p) => {
       assert.equal(p.displayName, "标准");
+      await beforeReveal?.();
       return { revealed: true };
     },
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  t.after(() => new Promise<void>((done) => server.close(() => done())));
+  t.after(() => { if (server.listening) return new Promise<void>((done) => server.close(() => done())); });
   const address = server.address();
   assert.ok(address && typeof address === "object");
   const base = "http://127.0.0.1:" + address.port + "/api/";
@@ -38,8 +39,42 @@ async function api(t: TestContext) {
     }
     return result;
   }
-  return { ...ctx, call, base, reveals };
+  return { ...ctx, call, base, reveals, server };
 }
+
+it("only shuts down on a confirmed same-origin JSON POST and drains active operations", { timeout: 10000 }, async (t) => {
+  let entered!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const { file, base, call, server, repo } = await api(t, async () => { entered(); await gate; });
+  const origin = new URL(base).origin;
+  const stop = (source = origin, confirm = true, type = "application/json") => fetch(base + "shutdown", {
+    method: "POST", headers: { ...(source ? { origin: source } : {}), "content-type": type },
+    body: JSON.stringify({ confirm }),
+  });
+  await call("shutdown", "GET", undefined, 404);
+  for (const response of [await stop(""), await stop("https://example.org"), await stop(origin, false),
+    await stop(origin, true, "text/plain")]) assert.equal(response.status, 400);
+  file("标准/main.hcp");
+  await call("scan", "POST");
+  const [program] = await call("programs");
+  const reveal = call("programs/" + program.id + "/reveal", "POST", { record: true });
+  await started;
+  const closed = once(server, "close");
+  const requests = [stop(), stop()];
+  try {
+    assert.equal((await Promise.race(requests)).status, 409);
+    await call("scan", "POST", {}, 409);
+  } finally { release(); }
+  await reveal;
+  const accepted = (await Promise.all(requests)).find((response) => response.ok);
+  assert.ok(accepted);
+  assert.deepEqual(await accepted.json(), { stopped: true });
+  await closed;
+  assert.equal(server.listening, false);
+  assert.equal(repo.listExportRecords().length, 1);
+});
 
 it("serves settings and dictionary CRUD, rejects malformed requests and protects common", async (t) => {
   const { call, settings, base } = await api(t);

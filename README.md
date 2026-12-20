@@ -37,6 +37,8 @@ npm run start
 
 启动后浏览器访问 `http://127.0.0.1:4310`。也可直接双击 `scripts/start-mac.command`（Mac）或 `scripts/start-windows.bat`（Windows）。
 
+退出时点击「词典与设置」→「关闭本地服务」→「确认关闭」。仅关闭浏览器标签页时，服务会继续运行。
+
 常用环境变量（均可选）：
 
 - `PROGRAM_HUB_PORT`：本地监听端口，默认 `4310`。

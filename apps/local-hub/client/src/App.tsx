@@ -24,6 +24,7 @@ export function App() {
   const health = useQuery<Health>("health", revision);
   const stats = health.data?.stats;
   const [settingsDirty, setSettingsDirty] = useState(false);
+  const [stopped, setStopped] = useState(false);
   const [lastScan, setLastScan] = useState<Scan | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [unread, setUnread] = useState(0);
@@ -66,6 +67,11 @@ export function App() {
     settings: settings.data, terms: terms.data, termMap, revision, refresh, scan,
     scanning: action.pending, lastScan, configure, setSettingsDirty, resetScan: () => setLastScan(null),
   };
+  if (stopped) return <main className="wrap empty" role="status">
+    <Icon name="power" size={36} />
+    <h1>本地服务已关闭</h1>
+    <p>可以关闭此页面了。下次使用时，双击程序中心启动脚本即可。</p>
+  </main>;
   return <>
     <header className="top"><div className="wrap top-inner">
       <div className="brand"><span><Icon name="layers" size={24} /></span>程序中心</div>
@@ -95,7 +101,7 @@ export function App() {
       <Feedback {...action} />
       {error ? <div className="card pad"><p role="alert">{error}</p><button onClick={refresh}>重试连接</button></div>
         : !hub ? <p role="status">正在连接本地服务…</p>
-        : page === "settings" ? <SettingsPage hub={hub} />
+        : page === "settings" ? <SettingsPage hub={hub} dirty={settingsDirty} onStopped={() => setStopped(true)} />
         : page === "records" ? <RecordsPage hub={hub} /> : <ProgramsPage hub={hub} />}
     </main>
     {toast && <Toast key={toast.id} text={toast.text} onDone={dismissToast} />}

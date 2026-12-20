@@ -122,10 +122,13 @@ function recordQuery(input: URLSearchParams): RecordQuery {
   };
 }
 
-async function route(req: IncomingMessage, url: URL, options: LocalHubServerOptions, queue: ZipQueue) {
+function checkLocalRequest(req: IncomingMessage) {
   const host = req.headers.host ?? "";
   check(/^(127\.0\.0\.1|localhost)(:\d+)?$/iu.test(host), "仅允许本机访问。");
   check(!req.headers.origin || req.headers.origin === "http://" + host, "禁止跨来源请求。");
+}
+
+async function route(req: IncomingMessage, url: URL, options: LocalHubServerOptions, queue: ZipQueue) {
   const { db } = options;
   const repo = new Repository(db);
   const { pathname, searchParams } = url;
@@ -193,11 +196,31 @@ async function route(req: IncomingMessage, url: URL, options: LocalHubServerOpti
 
 export const createLocalHubServer = (options: LocalHubServerOptions): Server => {
   const queue = new ZipQueue();
+  const pending = new Set<Promise<unknown>>();
+  let stopping = false;
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       if (url.pathname.startsWith("/api/")) {
-        sendJson(res, 200, await route(req, url, options, queue));
+        checkLocalRequest(req);
+        if (stopping) throw new HubError(409, "本地服务正在关闭。");
+        if (req.method === "POST" && url.pathname === "/api/shutdown") {
+          check(req.headers.origin && /^application\/json(?:;|$)/iu.test(req.headers["content-type"] ?? ""),
+            "请从本机程序中心页面关闭服务。");
+          check((await readBody(req)).confirm === true, "请确认关闭本地服务。");
+          if (stopping) throw new HubError(409, "本地服务正在关闭。");
+          stopping = true;
+          // 即使浏览器已断开，也要等扫描、导出等操作完成落库。
+          await Promise.allSettled(pending);
+          res.setHeader("Connection", "close");
+          server.close();
+          sendJson(res, 200, { stopped: true });
+          return;
+        }
+        const task = route(req, url, options, queue);
+        pending.add(task);
+        try { sendJson(res, 200, await task); }
+        finally { pending.delete(task); }
         return;
       }
       if (req.method === "GET" && options.staticDir && tryServeStatic(url.pathname, options.staticDir, res)) return;

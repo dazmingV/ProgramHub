@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import type { DictionaryTerm, DimensionKind, ProgramConfig } from "@program-hub/core";
 
 const paths = {
+  power: "M12 2v10M6.5 5.5a9 9 0 1 0 11 0",
   layers: "M2 7l10-5 10 5-10 5z M2 12l10 5 10-5M2 17l10 5 10-5",
   grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   settings: "M3 6h4m4 0h10M3 18h10m4 0h4M7 4v4h4V4zM13 16v4h4v-4zM3 12h11m4 0h3M14 10v4h4v-4z",

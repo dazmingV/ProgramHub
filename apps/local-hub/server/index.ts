@@ -11,15 +11,9 @@ const db = openLocalDatabase();
 const staticDir = resolve(import.meta.dirname, "../client");
 const server = createLocalHubServer({ db, staticDir });
 
-const shutdown = (): void => {
-  server.close(() => {
-    db.close();
-    process.exit(0);
-  });
-};
-
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+server.once("close", () => db.close());
+process.on("SIGINT", () => server.close());
+process.on("SIGTERM", () => server.close());
 
 server.on("error", (error: NodeJS.ErrnoException) => {
   if (error.code === "EADDRINUSE") {
