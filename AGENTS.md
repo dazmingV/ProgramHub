@@ -2,13 +2,13 @@
 
 ## 项目定位与入口
 
-ProgramHub（程序中心）是面向个人使用的跨平台本地单机工具，用于对内网 SVN 汇川 PLC 程序目录做**严格只读扫描**、6 维度配置标签管理、双模式查询匹配、一键定位与干净打包导出，并记录可选设备 SN 取用历史。
+ProgramHub（程序中心）是面向个人使用的跨平台本地单机工具，用于对内网 SVN 汇川 PLC 程序目录做**严格只读扫描**、6 维度配置标签管理、灵活筛选与多关键词搜索、一键定位与干净打包导出，并记录可选设备 SN 取用历史。
 
 开始工作先阅读本文件和 `ROADMAP.md`；产品与架构设计以 `docs/architecture.md` 为现行真源，项目用法见 `README.md`。旧版飞书妙搭全栈探索已归档至 Git 分支 `archive/miaoda-v0` 与 `docs/archive/miaoda-v0/`，不作为现行真源。
 
 ## 核心顶层目录职责
 
-- `packages/core/`：零外部运行依赖的纯领域核心（6 维度类型、POSIX/NFC 路径归一化、SN 校验、灵活筛选、严格精确匹配，以及后续的关键词初筛提取规则）。
+- `packages/core/`：零外部运行依赖的纯领域核心（6 维度类型、POSIX/NFC 路径归一化、SN 校验、支持客户多选的灵活筛选、关键词初筛提取规则）。
 - `apps/local-hub/`：本地单机全栈应用。`server/` 使用 Node.js 24 原生 `node:sqlite` 与轻量 `node:http`；`client/` 使用 React＋Vite 提供本地浏览器界面。
 - `scripts/`：Mac（`start-mac.command`）与 Windows（`start-windows.bat`）一键启动脚本。
 - `docs/`：现行正式文档（`docs/architecture.md`）；`docs/archive/` 仅存历史留档，默认不作为现行真源读取。

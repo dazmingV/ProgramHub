@@ -5,7 +5,6 @@ import {
   COMMON_CUSTOMER_ID,
   compareCodePoint,
   filterPrograms,
-  matchProgramsStrict,
   normalizeRelativePath,
   normalizeSerialNumber,
   programSearchText,
@@ -73,88 +72,27 @@ describe("compareCodePoint", () => {
   });
 });
 
-describe("matchProgramsStrict", () => {
-  const commonProg = makeProgram({ id: "prog_common" });
-  const customProg = makeProgram({
-    id: "prog_lima",
-    relativePath: "Easy521/南通俐马/ASH-3T-4T",
-    displayName: "南通俐马 ASH-3T-4T",
-    config: {
-      ...commonProg.config,
-      customerId: "cust_lima",
-    },
-    sourceUpdatedAt: "2026-10-05T08:00:00.000Z",
-  });
-  const emptyFeatProg = makeProgram({
-    id: "prog_empty_feat",
-    config: {
-      ...commonProg.config,
-      featureIds: [],
-      moduleIds: [],
-    },
-  });
-  const missingProg = makeProgram({
-    id: "prog_missing",
-    availability: "missing",
-  });
-
-  it("rejects incomplete config and returns missingFields", () => {
-    const result = matchProgramsStrict([commonProg], {
-      plcModelId: "plc_easy521",
-      machineSeriesId: undefined,
-      tubeCountId: "tube_3_4t",
-      featureIds: undefined,
-      moduleIds: [],
-    });
-    assert.equal(result.complete, false);
-    assert.deepEqual(result.missingFields, ["machine_series", "feature"]);
-    assert.equal(result.items.length, 0);
-  });
-
-  it("matches exact unordered sets and handles common vs selected customer scope", () => {
-    const commonOnly = matchProgramsStrict([commonProg, customProg, missingProg], {
-      plcModelId: "plc_easy521",
-      machineSeriesId: "series_ash",
-      tubeCountId: "tube_3_4t",
-      featureIds: ["feat_zero", "feat_swing"],
-      moduleIds: ["mod_valve", "mod_inovance_servo"],
-    });
-    assert.equal(commonOnly.complete, true);
-    assert.deepEqual(commonOnly.items.map((item) => item.id), ["prog_common"]);
-
-    const withCustomer = matchProgramsStrict([commonProg, customProg, missingProg], {
-      plcModelId: "plc_easy521",
-      machineSeriesId: "series_ash",
-      tubeCountId: "tube_3_4t",
-      featureIds: ["feat_zero", "feat_swing"],
-      moduleIds: ["mod_valve", "mod_inovance_servo"],
-      selectedCustomerId: "cust_lima",
-    });
-    assert.deepEqual(withCustomer.items.map((item) => item.id), ["prog_lima", "prog_common"]);
-  });
-
-  it("distinguishes explicit empty sets and rejects extra or missing tags", () => {
-    const exactEmpty = matchProgramsStrict([commonProg, emptyFeatProg], {
-      plcModelId: "plc_easy521",
-      machineSeriesId: "series_ash",
-      tubeCountId: "tube_3_4t",
-      featureIds: [],
-      moduleIds: [],
-    });
-    assert.deepEqual(exactEmpty.items.map((item) => item.id), ["prog_empty_feat"]);
-
-    const extraTag = matchProgramsStrict([commonProg], {
-      plcModelId: "plc_easy521",
-      machineSeriesId: "series_ash",
-      tubeCountId: "tube_3_4t",
-      featureIds: ["feat_swing", "feat_zero", "feat_extra"],
-      moduleIds: ["mod_inovance_servo", "mod_valve"],
-    });
-    assert.equal(extraTag.items.length, 0);
-  });
-});
-
 describe("filterPrograms", () => {
+  it("unions selected customers and intersects them with the other filters", () => {
+    const common = makeProgram();
+    const customer = (id: string, customerId: string | null) => makeProgram({
+      id, config: { ...common.config, customerId }, notes: id,
+    });
+    const a = customer("A", "a");
+    const b = customer("B", "b");
+    const pool = [a, b, common, customer("C", "c"), customer("unknown", null)];
+    const query = { customerIds: ["b", "a", "b"] };
+    assert.deepEqual(filterPrograms(pool, query), [a, b]);
+    assert.deepEqual(filterPrograms(pool, { ...query, keyword: "B", featureIds: ["feat_zero"] }), [b]);
+    assert.deepEqual(filterPrograms(pool, { ...query, moduleIds: ["other"] }), []);
+    assert.deepEqual(filterPrograms(pool, { ...query, customerScope: "common_and_selected" }), [a, b, common]);
+    assert.deepEqual(filterPrograms(pool, { ...query, customerScope: "common_only" }), [common]);
+    assert.deepEqual(filterPrograms(pool, { ...query, customerScope: "all" }), pool);
+    assert.deepEqual(filterPrograms(pool, { customerIds: [] }), pool);
+    assert.deepEqual(filterPrograms(pool, { customerIds: ["absent"] }), []);
+    assert.deepEqual(filterPrograms(pool, { customerScope: "selected_only" }), []);
+  });
+
   it("uses locale-independent lowercase for both indexed text and search tokens", (t) => {
     const lower = String.prototype.toLocaleLowerCase;
     t.mock.method(String.prototype, "toLocaleLowerCase", function (this: string) {

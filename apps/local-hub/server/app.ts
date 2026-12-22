@@ -1,17 +1,16 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
+import type { Socket } from "node:net";
 import { extname, resolve, sep } from "node:path";
 import { finished } from "node:stream/promises";
 
-import {
-  type FlexibleFilterQuery, type StrictMatchQuery,
-} from "@program-hub/core";
+import type { FlexibleFilterQuery } from "@program-hub/core";
 import { exportProgram, revealExportRecord, revealProgram, ZipQueue } from "./exporter.js";
 import { actions, Repository, type RecordQuery } from "./repository.js";
 import { indexVersion, programIndex } from "./index-cache.js";
 import { scanPrograms } from "./scanner.js";
 import { exportSnapshot, importSnapshot } from "./snapshot.js";
-import { bool, check, HubError, name, object, oneOf, serial, string, strings } from "./validation.js";
+import { bool, check, HubError, name, object, oneOf, serial, string } from "./validation.js";
 import { getDatabaseStats, type LocalHubDatabase } from "./db.js";
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -85,8 +84,14 @@ const sorts = ["updated_desc", "name_asc", "verified_first"] as const;
 function flexibleQuery(input: URLSearchParams): FlexibleFilterQuery {
   const params = new URLSearchParams([...input].filter(([, value]) => value !== ""));
   const tags = (key: string) => params.getAll(key).flatMap((s) => s.split(",")).map((s) => s.trim()).filter(Boolean);
+  const customerIds = [...params.getAll("customerIds"), ...params.getAll("customerId")].map(name);
+  // 旧版单客户请求默认包含通用程序，新版多选只匹配勾选项。
+  if (params.has("customerId") && !params.has("customerIds") && !params.has("customerScope")) {
+    params.set("customerScope", "common_and_selected");
+  }
   return {
-    ...Object.fromEntries(["keyword", "plcModelId", "machineSeriesId", "tubeCountId", "customerId"]
+    customerIds,
+    ...Object.fromEntries(["keyword", "plcModelId", "machineSeriesId", "tubeCountId"]
       .filter((key) => params.has(key)).map((key) => [key, string(params.get(key))])),
     ...(params.has("customerScope") ? { customerScope: oneOf(params.get("customerScope"),
       ["all", "common_only", "common_and_selected", "selected_only"]) } : {}),
@@ -94,18 +99,6 @@ function flexibleQuery(input: URLSearchParams): FlexibleFilterQuery {
     featureIds: tags("featureIds"), moduleIds: tags("moduleIds"),
     includeMissing: ["1", "true"].includes(oneOf(params.get("includeMissing") ?? "false", ["1", "0", "true", "false"])),
     sort: oneOf(params.get("sort") ?? "updated_desc", sorts),
-  };
-}
-
-function strictQuery(body: Record<string, unknown>): StrictMatchQuery {
-  const optionalId = (value: unknown) => value == null ? undefined : string(value);
-  return {
-    plcModelId: optionalId(body.plcModelId), machineSeriesId: optionalId(body.machineSeriesId),
-    tubeCountId: optionalId(body.tubeCountId), selectedCustomerId: optionalId(body.selectedCustomerId) ?? null,
-    featureIds: body.featureIds === undefined ? undefined : strings(body.featureIds),
-    moduleIds: body.moduleIds === undefined ? undefined : strings(body.moduleIds),
-    includeAutoVerified: body.includeAutoVerified === undefined ? true : bool(body.includeAutoVerified),
-    sort: oneOf(body.sort === undefined ? "updated_desc" : body.sort, sorts),
   };
 }
 
@@ -152,7 +145,6 @@ async function route(req: IncomingMessage, url: URL, options: LocalHubServerOpti
     case "POST /api/dictionaries/seed": return repo.seedDefaultDictionaryTerms();
     case "POST /api/programs/reextract": return repo.reextractPrograms();
     case "GET /api/programs": return programIndex(db, repo).filter(flexibleQuery(searchParams));
-    case "POST /api/programs/match": return programIndex(db, repo).match(strictQuery(body));
     case "GET /api/records": return repo.listExportRecords(recordQuery(searchParams));
     case "POST /api/records":
       if (body.action !== undefined) oneOf(body.action, ["record_only"]);
@@ -198,6 +190,7 @@ async function route(req: IncomingMessage, url: URL, options: LocalHubServerOpti
 export const createLocalHubServer = (options: LocalHubServerOptions): Server & { shutdown(): Promise<void> } => {
   const queue = new ZipQueue();
   const pending = new Set<Promise<unknown>>();
+  const sockets = new Set<Socket>();
   let stopping: Promise<void> | undefined;
   let scanning = false;
 
@@ -214,6 +207,10 @@ export const createLocalHubServer = (options: LocalHubServerOptions): Server & {
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
       server.closeIdleConnections();
+      // Node 24 的空闲连接清理不覆盖浏览器尚未发送首个请求的预连接。
+      for (const socket of sockets) {
+        if (socket.bytesRead === 0) socket.destroy();
+      }
     });
   }
 
@@ -261,6 +258,10 @@ export const createLocalHubServer = (options: LocalHubServerOptions): Server & {
       else if (error instanceof URIError) sendJson(res, 400, { error: "路径编码不合法。" });
       else sendJson(res, 500, { error: "本地服务内部错误。" });
     }
+  });
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
   });
   if (options.staticDir) server.once("listening", () => queue.start());
   server.once("close", () => queue.close());

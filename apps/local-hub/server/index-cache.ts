@@ -1,6 +1,6 @@
 import {
-  COMMON_CUSTOMER_ID, filterPrograms, matchProgramsStrict, programSearchText, uniqueSorted,
-  type DictionaryTerm, type FlexibleFilterQuery, type ProgramConfig, type ProgramRecord, type StrictMatchQuery,
+  customerFilter, filterPrograms, programSearchText,
+  type DictionaryTerm, type FlexibleFilterQuery, type ProgramRecord,
 } from "@program-hub/core";
 import type { LocalHubDatabase } from "./db.js";
 import type { Repository } from "./repository.js";
@@ -23,11 +23,6 @@ export function programIndex(db: LocalHubDatabase, repo: Repository) {
   return index;
 }
 
-// ID 可包含分隔符，按数组编码以避免不同配置产生相同键。
-function strictKey(c: StrictMatchQuery | ProgramConfig) {
-  return JSON.stringify([c.plcModelId, c.machineSeriesId, c.tubeCountId, c.featureIds, c.moduleIds]);
-}
-
 type Buckets = Map<string, ProgramRecord[]>;
 function add(index: Buckets, key: string | null, program: ProgramRecord) {
   if (key === null) return;
@@ -41,7 +36,6 @@ const singles = ["plcModelId", "machineSeriesId", "tubeCountId", "customerId"] a
 class ProgramIndex {
   readonly terms: ReadonlyMap<string, DictionaryTerm>;
   private readonly searchText = new Map<string, string>();
-  private readonly strict = new Map<string, ProgramRecord[]>();
   private readonly fields: Record<typeof singles[number] | "verifyStatus", Buckets> = {
     plcModelId: new Map(), machineSeriesId: new Map(), tubeCountId: new Map(),
     customerId: new Map(), verifyStatus: new Map(),
@@ -52,17 +46,9 @@ class ProgramIndex {
     const names = Object.fromEntries(terms.map((term) => [term.id, term.canonicalName]));
     for (const p of programs) {
       this.searchText.set(p.id, programSearchText(p, names));
-      if (p.availability === "available") add(this.strict, strictKey(p.config), p);
       for (const field of singles) add(this.fields[field], p.config[field], p);
       add(this.fields.verifyStatus, p.verifyStatus, p);
     }
-  }
-
-  match(query: StrictMatchQuery) {
-    if (!query.featureIds || !query.moduleIds) return matchProgramsStrict([], query);
-    // 仓储读取的关联已按码点排序，仅规范化来自请求的无序集合。
-    const key = strictKey({ ...query, featureIds: uniqueSorted(query.featureIds), moduleIds: uniqueSorted(query.moduleIds) });
-    return matchProgramsStrict(this.strict.get(key) ?? [], query);
   }
 
   filter(query: FlexibleFilterQuery) {
@@ -73,14 +59,10 @@ class ProgramIndex {
       const rows = this.fields[field].get(id) ?? [];
       if (rows.length < candidates.length) candidates = rows;
     }
-    const scope = query.customerScope ?? (query.customerId ? "common_and_selected" : "all");
-    const customers = this.fields.customerId;
-    if (scope === "common_only" || (scope !== "all" && query.customerId !== undefined)) {
-      const common = scope === "selected_only" ? [] : customers.get(COMMON_CUSTOMER_ID) ?? [];
-      const includeSelected = scope === "selected_only" ||
-        (scope === "common_and_selected" && query.customerId !== COMMON_CUSTOMER_ID);
-      const selected = includeSelected ? customers.get(query.customerId ?? "") ?? [] : [];
-      if (common.length + selected.length < candidates.length) candidates = common.concat(selected);
+    const customers = customerFilter(query);
+    if (customers) {
+      const selected = [...customers].flatMap((id) => this.fields.customerId.get(id) ?? []);
+      if (selected.length < candidates.length) candidates = selected;
     }
     return filterPrograms(candidates, query, this.searchText);
   }

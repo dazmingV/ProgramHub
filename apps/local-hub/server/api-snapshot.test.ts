@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, symlinkSync } from "node:fs";
 import { Agent, get, request } from "node:http";
+import { connect } from "node:net";
 import { join } from "node:path";
 import { once } from "node:events";
 import { it, type TestContext } from "node:test";
@@ -100,6 +101,17 @@ it("flushes the shutdown response and releases idle connections without a keep-a
   await Promise.all([closed, disconnected]);
 });
 
+it("closes browser preconnections that have not sent a request on shutdown", { timeout: 4000 }, async (t) => {
+  const { server, base, call } = await api(t);
+  const accepted = once(server, "connection");
+  const socket = connect(Number(new URL(base).port), "127.0.0.1");
+  t.after(() => { socket.destroy(); });
+  await Promise.all([accepted, once(socket, "connect")]);
+  await call("health");
+  const disconnected = once(socket, "close");
+  await Promise.all([server.shutdown(), disconnected]);
+});
+
 it("shares one shutdown promise across signals and waits for the active record", { timeout: 5000 }, async (t) => {
   const entered = Promise.withResolvers<void>();
   const gate = Promise.withResolvers<void>();
@@ -175,14 +187,16 @@ it("serves settings and dictionary CRUD, rejects malformed requests and protects
   assert.equal((await call("dictionaries")).length, 47);
   await call("programs/absent", "GET", undefined, 404);
   await call("programs?sort=bad", "GET", undefined, 400);
-  await call("programs/match", "POST", { featureIds: 1 }, 400);
+  await call("programs/match", "POST", {}, 404);
+  await call("programs?customerScope=invalid", "GET", undefined, 400);
+  await call("programs?customerIds=valid&customerIds=%00", "GET", undefined, 400);
   await call("records", "POST", { programId: "absent" }, 404);
   await call("settings", "PUT", { svnRootPath: "x".repeat(20 * 1024 * 1024) }, 400);
   const cross = await fetch(base + "scan", { method: "POST", headers: { origin: "https://example.org" } });
   assert.equal(cross.status, 400);
 });
 
-it("runs scan, flexible and strict queries, edit, reveal route, export, record filters and snapshot routes", async (t) => {
+it("runs scan, flexible queries, edit, reveal route, export, record filters and snapshot routes", async (t) => {
   const { file, call } = await api(t);
   file("Easy521_ASH_1-2T/标准/主.hcp");
   file("other.zip");
@@ -197,8 +211,6 @@ it("runs scan, flexible and strict queries, edit, reveal route, export, record f
   const q = new URLSearchParams({ ...updated.config, keyword: "机械零位 记录", customerScope: "selected_only",
     verifyStatus: "verified", includeMissing: "false", sort: "name_asc" });
   assert.deepEqual(await call("programs?" + q), [updated]);
-  assert.equal((await call("programs/match", "POST", {})).complete, false);
-  assert.deepEqual((await call("programs/match", "POST", updated.config)).items, [updated]);
   assert.equal((await call(path + "/reveal", "POST", { record: true })).record.action, "reveal");
   await call(path + "/export", "POST", { serialNumber: "x\ny" }, 400);
   const exported = await call(path + "/export", "POST", { serialNumber: " SN01 " });
@@ -406,7 +418,7 @@ it("persists shallow scan results, refreshes changes and bypasses cache on full 
   assert.equal((await call("scan", "POST")).reused, 0);
 });
 
-it("keeps indexed filters and strict buckets consistent across edits, deletes, scans and snapshot imports", async (t) => {
+it("keeps indexed filters consistent across edits, deletes, scans and snapshot imports", async (t) => {
   const { call, file, repo, db } = await api(t);
   const checkList = async () => assert.deepEqual(await call("programs?includeMissing=true&sort=name_asc"),
     repo.listPrograms());
@@ -419,25 +431,25 @@ it("keeps indexed filters and strict buckets consistent across edits, deletes, s
   const term = repo.createDictionaryTerm({ kind: "feature", canonicalName: "特殊功能" });
   const config = { plcModelId: "plc_easy521", machineSeriesId: "series_ash", tubeCountId: "tube_1t",
     customerId: "customer_common", featureIds: [term.id, "feat_zero"], moduleIds: [] };
-  const match = () => call("programs/match", "POST", { ...config, featureIds: ["feat_zero", term.id, term.id] });
-  assert.deepEqual((await match()).items, []);
+  const filter = () => call("programs?customerIds=customer_common&featureIds=feat_zero&featureIds=" + term.id);
+  assert.deepEqual(await filter(), []);
   repo.updateProgramConfig(p.id, { config, verifyStatus: "verified" });
   const direct = repo.getProgramById(p.id);
-  assert.deepEqual((await match()).items, [direct]);
+  assert.deepEqual(await filter(), [direct]);
   assert.deepEqual(await call("programs?keyword=特殊功能&customerId=customer_common"), [direct]);
   const snapshot = exportSnapshot(db);
   repo.updateDictionaryTerm(term.id, { canonicalName: "新功能" });
   assert.deepEqual(await call("programs?keyword=特殊功能"), []);
   assert.deepEqual(await call("programs?keyword=新功能&verifyStatus=verified"), [direct]);
   repo.updateProgramConfig(p.id, { featureIds: [] });
-  assert.deepEqual((await match()).items, []);
+  assert.deepEqual(await filter(), []);
   repo.deleteDictionaryTerm(term.id);
   await checkList();
   repo.applyScanResults([]);
   assert.deepEqual(await call("programs"), []);
   await checkList();
   importSnapshot(db, snapshot, "replace");
-  assert.deepEqual((await match()).items, [direct]);
+  assert.deepEqual(await filter(), [direct]);
   assert.deepEqual(await call("programs?keyword=特殊功能"), [direct]);
   const stats = (await call("health")).stats;
   assert.deepEqual([stats.availablePrograms, stats.pendingVerifyPrograms], [1, 0]);
@@ -542,4 +554,58 @@ it("uses newly inferred names in the same batch independent of path order", asyn
   assert.ok(one.config.customerId);
   assert.equal(one.config.customerId, two.config.customerId);
   assert.equal((await call("programs/reextract", "POST")).supplemented, 0);
+});
+
+it("preserves customer labels and upgrades single tube counts to composite range on reextract", async (t) => {
+  const { call, file, repo } = await api(t);
+  file("H5U/测试样机/tcp_H5U(Ash1~2T)/main.hcp");
+  file("H5U/江苏华峰/tcp_H5U(Ash1~2T)/main.hcp");
+  file("H5U/通用/tcp_H5U(Ash1~2T)/main.hcp");
+  await call("dictionaries/seed", "POST");
+  await call("scan", "POST");
+  const programs = repo.listPrograms();
+  const unassigned = programs.find((p) => p.relativePath.includes("测试样机"))!;
+  const named = programs.find((p) => p.relativePath.includes("江苏华峰"))!;
+  const common = programs.find((p) => p.relativePath.includes("通用"))!;
+  assert.equal(unassigned.config.customerId, null);
+  assert.ok(named.config.customerId && named.config.customerId !== "customer_common");
+  assert.equal(common.config.customerId, "customer_common");
+  // 模拟旧版扫描导致的错标（未标注客户 + 系列漏标 + 错标为单管数 2T + 手工改过 plcModelId）
+  repo.updateProgramConfig(unassigned.id, {
+    plcModelId: "plc_easy521",
+    machineSeriesId: null,
+    tubeCountId: "tube_2t",
+  });
+  const re = await call("programs/reextract", "POST");
+  assert.equal(re.supplemented, 1);
+  const fixed = repo.getProgramById(unassigned.id);
+  assert.equal(fixed.config.plcModelId, "plc_easy521");
+  assert.equal(fixed.config.machineSeriesId, "series_ash");
+  assert.equal(fixed.config.tubeCountId, "tube_1_2t");
+});
+
+it("filters indexed programs by multiple customers without duplicating rows", async (t) => {
+  const { call, file, repo } = await api(t);
+  for (const id of ["a", "b", "c", "common", "unknown"]) file(id + ".zip");
+  await call("scan", "POST");
+  const programs = repo.listPrograms();
+  const common = programs[3];
+  assert.ok(common);
+  for (const program of programs.slice(0, 3)) {
+    const term = repo.createDictionaryTerm({ kind: "customer", canonicalName: "客户" + program.displayName });
+    repo.updateProgramConfig(program.id, { customerId: term.id });
+  }
+  repo.updateProgramConfig(common.id, { customerId: "customer_common" });
+  const [a, b, c] = repo.listPrograms();
+  assert.ok(a && b && c);
+  const base = "programs?sort=name_asc&customerIds=" + b.config.customerId + "&customerIds=" + a.config.customerId;
+  assert.deepEqual(await call(base + "&customerIds=" + b.config.customerId), [a, b]);
+  assert.deepEqual(await call(base + "&keyword=b.zip"), [b]);
+  const generic = repo.getProgramById(common.id);
+  assert.deepEqual(await call(base + "&customerIds=customer_common"), [a, b, generic]);
+  assert.deepEqual(await call("programs?sort=name_asc&customerId=" + a.config.customerId), [a, generic]);
+  assert.deepEqual(await call("programs?customerIds=absent"), []);
+  assert.equal((await call("programs?customerIds=")).length, 5);
+  repo.updateProgramConfig(a.id, { customerId: c.config.customerId });
+  assert.deepEqual(await call(base), [b]);
 });

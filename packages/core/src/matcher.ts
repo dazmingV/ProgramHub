@@ -4,9 +4,6 @@ import {
   type FlexibleFilterQuery,
   type ProgramRecord,
   type ProgramSortOrder,
-  type StrictMatchQuery,
-  type StrictMatchResult,
-  type StrictMissingField,
 } from "./types.js";
 
 const parseTimestamp = (iso: string): number => {
@@ -30,16 +27,6 @@ const sortPrograms = (
     if (timeDiff !== 0) return timeDiff;
     return compareCodePoint(left.relativePath, right.relativePath);
   });
-};
-
-const hasSameSet = (leftValues: readonly string[], rightValues: readonly string[]): boolean => {
-  const leftSet = new Set(leftValues);
-  const rightSet = new Set(rightValues);
-  if (leftSet.size !== rightSet.size) return false;
-  for (const value of leftSet) {
-    if (!rightSet.has(value)) return false;
-  }
-  return true;
 };
 
 const containsAll = (haystack: readonly string[], needles: readonly string[]): boolean => {
@@ -71,7 +58,16 @@ export const programSearchText = (
   return parts.join(" ").normalize("NFC").toLowerCase();
 };
 
-/** 灵活筛选＋多关键词检索：任意组合 6 维度条件，越选越窄。 */
+/** 索引和逐条筛选共用客户范围，undefined 表示不限客户（含未标注）。 */
+export function customerFilter(query: FlexibleFilterQuery): ReadonlySet<string> | undefined {
+  if (query.customerScope === "all") return undefined;
+  if (query.customerScope === "common_only") return new Set([COMMON_CUSTOMER_ID]);
+  const ids = new Set(query.customerIds);
+  if (query.customerScope === "common_and_selected") ids.add(COMMON_CUSTOMER_ID);
+  return ids.size || query.customerScope === "selected_only" ? ids : undefined;
+}
+
+/** 客户命中任一项即可，功能、模块和关键词均需包含全部所选项。 */
 export const filterPrograms = (
   programs: readonly ProgramRecord[],
   query: FlexibleFilterQuery,
@@ -84,7 +80,7 @@ export const filterPrograms = (
     .split(/\s+/u)
     .filter(Boolean);
 
-  const scope = query.customerScope ?? (query.customerId ? "common_and_selected" : "all");
+  const customers = customerFilter(query);
 
   const matched = programs.filter((program) => {
     if (!query.includeMissing && program.availability !== "available") return false;
@@ -95,14 +91,8 @@ export const filterPrograms = (
     }
     if (query.tubeCountId !== undefined && program.config.tubeCountId !== query.tubeCountId) return false;
 
-    if (scope === "common_only") {
-      if (program.config.customerId !== COMMON_CUSTOMER_ID) return false;
-    } else if (scope === "selected_only" && query.customerId !== undefined) {
-      if (program.config.customerId !== query.customerId) return false;
-    } else if (scope === "common_and_selected" && query.customerId !== undefined) {
-      const cust = program.config.customerId;
-      if (cust !== COMMON_CUSTOMER_ID && cust !== query.customerId) return false;
-    }
+    const customer = program.config.customerId;
+    if (customers && (customer === null || !customers.has(customer))) return false;
 
     if (query.featureIds !== undefined && !containsAll(program.config.featureIds, query.featureIds)) {
       return false;
@@ -117,55 +107,4 @@ export const filterPrograms = (
   });
 
   return sortPrograms(matched, query.sort ?? "updated_desc");
-};
-
-/**
- * 严格精确匹配：PLC 型号、设备系列、管数、功能集合、模块集合必须全部显式确认，
- * 且功能／模块集合无序完全相等；客户仅作展示范围筛选（默认通用，选中客户后展示通用＋该客户）。
- */
-export const matchProgramsStrict = (
-  programs: readonly ProgramRecord[],
-  query: StrictMatchQuery,
-): StrictMatchResult => {
-  const missingFields: StrictMissingField[] = [];
-  if (!query.plcModelId) missingFields.push("plc_model");
-  if (!query.machineSeriesId) missingFields.push("machine_series");
-  if (!query.tubeCountId) missingFields.push("tube_count");
-  if (query.featureIds === undefined) missingFields.push("feature");
-  if (query.moduleIds === undefined) missingFields.push("module");
-
-  if (missingFields.length > 0) {
-    return { complete: false, missingFields, items: [] };
-  }
-
-  const commonId = query.commonCustomerId ?? COMMON_CUSTOMER_ID;
-  const selectedCustomer = query.selectedCustomerId ?? null;
-  const includeAuto = query.includeAutoVerified ?? true;
-  const targetFeatures = query.featureIds ?? [];
-  const targetModules = query.moduleIds ?? [];
-
-  const matched = programs.filter((program) => {
-    if (program.availability !== "available") return false;
-    if (!includeAuto && program.verifyStatus !== "verified") return false;
-    if (program.config.plcModelId !== query.plcModelId) return false;
-    if (program.config.machineSeriesId !== query.machineSeriesId) return false;
-    if (program.config.tubeCountId !== query.tubeCountId) return false;
-
-    const customerId = program.config.customerId;
-    if (selectedCustomer === null || selectedCustomer === commonId) {
-      if (customerId !== commonId) return false;
-    } else if (customerId !== commonId && customerId !== selectedCustomer) {
-      return false;
-    }
-
-    if (!hasSameSet(program.config.featureIds, targetFeatures)) return false;
-    if (!hasSameSet(program.config.moduleIds, targetModules)) return false;
-    return true;
-  });
-
-  return {
-    complete: true,
-    missingFields: [],
-    items: sortPrograms(matched, query.sort ?? "updated_desc"),
-  };
 };

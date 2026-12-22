@@ -69,7 +69,6 @@ select {
 input:not([type=checkbox]):focus, textarea:focus, select:focus {
   outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px #215edb18;
 }
-em { margin-left: 6px; color: var(--blue); font-size: 12px; font-style: normal; }
 summary, .between, .check, .inline, .page-head, .toolbar, .top-inner, .brand, nav, .counts,
 .row-top, .modal-foot, .term-row, .comparison { display: flex; align-items: center; gap: 10px; }
 summary, .between { justify-content: space-between; }
@@ -99,6 +98,8 @@ nav button[aria-current] { color: var(--blue); font-weight: 600; }
 nav button[aria-current]::after { content: ""; position: absolute; bottom: -1px; height: 3px; border-radius: 3px; background: currentColor; left: 0; right: 0; }
 .messages-wrap { position: relative; margin-left: auto; }
 .messages { position: relative; }
+.shutdown { width: 38px; padding: 0; color: var(--muted); }
+.shutdown:hover:not(:disabled) { color: var(--danger); border-color: currentColor; background: var(--paper); }
 .message-badge {
   position: absolute; top: -7px; right: -7px; min-width: 18px; height: 18px; padding: 0 5px;
   border-radius: 9px; background: var(--blue); color: white; font-size: 11px; line-height: 18px;
@@ -125,9 +126,6 @@ nav button[aria-current]::after { content: ""; position: absolute; bottom: -1px;
 .counts { color: var(--muted); font-size: 13px; gap: 6px; white-space: nowrap; }
 .counts strong { color: var(--ink); font-size: 16px; }
 .page-head { margin: 26px 0 20px; gap: 24px; min-height: 42px; }
-.segments { display: flex; background: #e6ebf3; padding: 4px; border-radius: 10px; }
-.segments button { border: none; padding: 6px 14px; min-height: 33px; background: transparent; color: var(--muted); }
-.segments button[aria-pressed=true] { background: white; color: var(--blue); font-weight: 600; box-shadow: 0 1px 4px #1b33531a; }
 .search { position: relative; margin-left: auto; width: min(430px, 44%); }
 .search svg { position: absolute; left: 14px; top: 12px; color: var(--muted); }
 .search input[type=search] { padding-left: 42px; height: 42px; margin: 0; }
@@ -135,8 +133,10 @@ nav button[aria-current]::after { content: ""; position: absolute; bottom: -1px;
 .filters { display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 21px; }
 .filters > .between { padding-bottom: 13px; border-bottom: 1px solid var(--line); }
 .filters .check { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 3px; }
-.filters > small { margin-top: -8px; }
-.filters .multi .between { min-height: 20px; }
+.filters .multi .between { min-height: 22px; }
+.multi summary span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.multi .choices { max-height: 220px; overflow: auto; padding: 3px; }
+.multi .choice { max-width: 100%; overflow-wrap: anywhere; }
 .multi .link { padding-block: 0; min-height: 22px; }
 .toolbar { padding: 14px 21px; min-height: 62px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .toolbar h2 { margin-right: auto; }
@@ -269,7 +269,7 @@ dialog.drawer { inset: 0 0 0 auto; width: min(600px, 100vw); margin: 0; height: 
   .results { height: auto; min-height: 420px; }
   .list-body { overflow: visible; }
   .filters { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); align-items: start; }
-  .filters > .between, .filters .check, .filters > small { grid-column: 1/-1; }
+  .filters > .between, .filters .check { grid-column: 1/-1; }
   .record-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .import-row { grid-template-columns: 1fr; }
 }
@@ -284,7 +284,6 @@ dialog.drawer { inset: 0 0 0 auto; width: min(600px, 100vw); margin: 0; height: 
   nav svg { display: none; }
   .page-head { margin: 18px 0 14px; justify-content: space-between; gap: 10px; }
   h1 { font-size: 20px; }
-  .segments button { padding: 5px 8px; font-size: 13px; }
   .pad, .record, .modal-body, .modal-foot, .modal-head { padding: 14px; }
   .program-row { grid-template-columns: minmax(0,1fr) 12px; padding: 14px; gap: 4px; }
   .tile { display: none; }
@@ -296,4 +295,13 @@ dialog.drawer { inset: 0 0 0 auto; width: min(600px, 100vw); margin: 0; height: 
   .modal-foot button { padding: 6px 8px; font-size: 13px; }
   .dictionary .between, .inline { flex-wrap: wrap; }
   .inline input { flex: 1; }
+}
+@media (max-width: 480px) {
+  .top-inner .counts { display: none; }
+  .messages-panel { position: fixed; top: 58px; right: 6vw; }
+}
+@media (max-width: 350px) {
+  .brand span { display: none; }
+  .multi .between { gap: 4px; }
+  .multi .link { padding-inline: 0; }
 }

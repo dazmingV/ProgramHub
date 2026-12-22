@@ -5,8 +5,18 @@ const fold = (text: string): string => text.normalize("NFC").toLowerCase();
 
 const matches = (text: string, word: string): boolean => {
   if (/[^\x20-\x7e]/u.test(word)) return text.includes(word);
+  const pureAlpha = /^[a-z]+$/u.test(word);
+  const startsDigit = /^[0-9]/u.test(word);
   for (let i = text.indexOf(word); i >= 0; i = text.indexOf(word, i + 1)) {
-    if (!/[a-z0-9]/u.test(text.charAt(i - 1) + text.charAt(i + word.length))) return true;
+    const prev = text.charAt(i - 1);
+    const next = text.charAt(i + word.length);
+    if (pureAlpha) {
+      if (!/[a-z]/u.test(prev + next)) return true;
+    } else if (startsDigit) {
+      if (!/[0-9]/u.test(prev) && !/[a-z0-9]/u.test(next)) return true;
+    } else if (!/[a-z0-9]/u.test(prev + next)) {
+      return true;
+    }
   }
   return false;
 };

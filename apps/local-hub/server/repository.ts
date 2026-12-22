@@ -216,14 +216,23 @@ export class Repository {
       extractProgramConfig(path, customerOnly ? customers : terms);
   }
 
-  // 与词典导入共用同一事务。只补空字段和缺少的关联，不重写原有标签或扫描时间。
+  // 与词典导入共用同一事务。只补空字段、缺少的关联，以及将因拼接错标的单管数升级为区间管数。
   private supplementTags() {
     const programs = this.listPrograms().filter((p) => p.verifyStatus === "auto" && p.availability === "available");
     const extract = this.programExtractor(programs.filter((p) => !p.config.customerId).map((p) => p.relativePath));
+    const tubeNames = new Map(
+      this.listDictionaryTerms()
+        .filter((t) => t.kind === "tube_count")
+        .map((t) => [t.id, t.canonicalName]),
+    );
+    const shouldUpgradeTube = (oldId: string | null, newId: string | null): boolean => {
+      if (oldId === null || newId === null || oldId === newId) return false;
+      const oldName = tubeNames.get(oldId) ?? "";
+      const newName = tubeNames.get(newId) ?? "";
+      return /^\d+T$/u.test(oldName) && newName.endsWith("-" + oldName);
+    };
     const update = this.sql.prepare(`UPDATE programs SET
-      plc_model_id=coalesce(plc_model_id, ?), machine_series_id=coalesce(machine_series_id, ?),
-      tube_count_id=coalesce(tube_count_id, ?), customer_id=coalesce(customer_id, ?),
-      updated_at=? WHERE id=?`);
+      plc_model_id=?, machine_series_id=?, tube_count_id=?, customer_id=?, updated_at=? WHERE id=?`);
     const insert = this.sql.prepare("INSERT INTO program_tags (program_id,term_id,kind) VALUES (?,?,?)");
     const stamp = now();
     let supplemented = 0;
@@ -232,10 +241,15 @@ export class Repository {
       const found = extract(p.relativePath);
       const features = found.featureIds.filter((id) => !current.featureIds.includes(id));
       const modules = found.moduleIds.filter((id) => !current.moduleIds.includes(id));
-      const missingSingle = (["plcModelId", "machineSeriesId", "tubeCountId", "customerId"] as const)
-        .some((key) => current[key] === null && found[key] !== null);
-      if (!missingSingle && !features.length && !modules.length) continue;
-      update.run(found.plcModelId, found.machineSeriesId, found.tubeCountId, found.customerId, stamp, p.id);
+      const upgradeTube = shouldUpgradeTube(current.tubeCountId, found.tubeCountId);
+      const nextPlc = current.plcModelId ?? found.plcModelId;
+      const nextSeries = current.machineSeriesId ?? found.machineSeriesId;
+      const nextTube = upgradeTube ? found.tubeCountId : (current.tubeCountId ?? found.tubeCountId);
+      const nextCustomer = current.customerId ?? found.customerId;
+      const singleChanged = nextPlc !== current.plcModelId || nextSeries !== current.machineSeriesId ||
+        nextTube !== current.tubeCountId || nextCustomer !== current.customerId;
+      if (!singleChanged && !features.length && !modules.length) continue;
+      update.run(nextPlc, nextSeries, nextTube, nextCustomer, stamp, p.id);
       for (const id of features) insert.run(p.id, id, "feature");
       for (const id of modules) insert.run(p.id, id, "module");
       supplemented++;

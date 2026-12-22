@@ -92,7 +92,7 @@ export interface FlexibleFilterQuery {
   readonly plcModelId?: string;
   readonly machineSeriesId?: string;
   readonly tubeCountId?: string;
-  readonly customerId?: string;
+  readonly customerIds?: readonly string[];
   readonly customerScope?: CustomerScope;
   readonly featureIds?: readonly string[];
   readonly moduleIds?: readonly string[];
@@ -101,34 +101,6 @@ export interface FlexibleFilterQuery {
   readonly sort?: ProgramSortOrder;
   /** 用于关键词检索的词项名称查找表（termId -> canonicalName）。 */
   readonly termNames?: Readonly<Record<string, string>>;
-}
-
-export interface StrictMatchQuery {
-  readonly plcModelId: string | undefined;
-  readonly machineSeriesId: string | undefined;
-  readonly tubeCountId: string | undefined;
-  /** undefined 表示尚未确认；空数组 [] 表示明确确认无功能配置。 */
-  readonly featureIds: readonly string[] | undefined;
-  /** undefined 表示尚未确认；空数组 [] 表示明确确认无模块配置。 */
-  readonly moduleIds: readonly string[] | undefined;
-  /** 可选客户展示筛选：不传仅展示通用，传入后展示通用＋该客户定制。 */
-  readonly selectedCustomerId?: string | null;
-  readonly commonCustomerId?: string;
-  readonly includeAutoVerified?: boolean;
-  readonly sort?: ProgramSortOrder;
-}
-
-export type StrictMissingField =
-  | "plc_model"
-  | "machine_series"
-  | "tube_count"
-  | "feature"
-  | "module";
-
-export interface StrictMatchResult {
-  readonly complete: boolean;
-  readonly missingFields: readonly StrictMissingField[];
-  readonly items: readonly ProgramRecord[];
 }
 
 export interface LocalHubSettings {

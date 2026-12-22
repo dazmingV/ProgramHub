@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DictionaryTerm, LocalHubSettings } from "@program-hub/core";
 import { request, useAction, useQuery, type Health, type Scan } from "./api";
-import { Feedback, Icon, Toast } from "./ui";
+import { Feedback, Icon, Modal, Toast } from "./ui";
 import { ProgramsPage } from "./ProgramsPage";
 import { SettingsPage } from "./SettingsPage";
 import { RecordsPage } from "./RecordsPage";
@@ -25,6 +25,13 @@ export function App() {
   const stats = health.data?.stats;
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [stopped, setStopped] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const shutdown = useAction();
+  const stop = () => shutdown.run(async () => {
+    await request("shutdown", "POST", { confirm: true });
+    setStopped(true);
+  });
+  const cancel = () => { setConfirming(false); shutdown.clear(); };
   const [lastScan, setLastScan] = useState<Scan | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [unread, setUnread] = useState(0);
@@ -96,12 +103,27 @@ export function App() {
         <strong>{stats?.availablePrograms ?? stats?.programs ?? "--"}</strong></div>
       <button className="primary" disabled={!hub || action.pending || settingsDirty} onClick={() => scan()}>
         <Icon name="scan" />{action.pending ? "扫描中…" : "立即扫描"}</button>
+      <button className="shutdown" aria-label="关闭本地服务" title="关闭本地服务"
+        disabled={!hub || action.pending} onClick={() => setConfirming(true)}><Icon name="power" size={19} /></button>
     </div></header>
+    {confirming && <Modal title="关闭本地服务？" close={cancel} busy={shutdown.pending}>
+      <div className="modal-body stack">
+        <p>所有程序中心页面都会断开连接。已保存的数据会保留。</p>
+        {settingsDirty && <p className="danger">当前目录与扫描设置尚未保存，关闭后将丢失这些修改。</p>}
+        {shutdown.pending && <p role="status">正在等待当前操作完成并关闭服务…</p>}
+        <Feedback {...shutdown} />
+      </div>
+      <div className="modal-foot">
+        <button disabled={shutdown.pending} onClick={cancel}>取消</button>
+        <button className="primary" disabled={shutdown.pending} onClick={stop}>
+          {shutdown.pending ? "正在关闭…" : "确认关闭"}</button>
+      </div>
+    </Modal>}
     <main className={"wrap page-" + page}>
       <Feedback {...action} />
       {error ? <div className="card pad"><p role="alert">{error}</p><button onClick={refresh}>重试连接</button></div>
         : !hub ? <p role="status">正在连接本地服务…</p>
-        : page === "settings" ? <SettingsPage hub={hub} dirty={settingsDirty} onStopped={() => setStopped(true)} />
+        : page === "settings" ? <SettingsPage hub={hub} />
         : page === "records" ? <RecordsPage hub={hub} /> : <ProgramsPage hub={hub} />}
     </main>
     {toast && <Toast key={toast.id} text={toast.text} onDone={dismissToast} />}

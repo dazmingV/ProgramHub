@@ -58,3 +58,21 @@ it("suggests embedded customer candidates while skipping technical words and alr
   assert.deepEqual(suggestCustomerCandidates("Easy521/ASH/(Easy521)_ASH-1T-2T+雷赛伺服摆布", seeds), []);
   assert.deepEqual(suggestCustomerCandidates("H5U/H5U标准程序/a", seeds), []);
 });
+
+it("extracts series and composite tube counts when letters and digits are adjacent without breaking guardrails", () => {
+  const cases: Array<[string, string | null, string | null, string | null]> = [
+    ["H5U/H5U(标准程序）/气液机/tcp_H5U(Ash1~2T)", "plc_h5u", "series_ash", "tube_1_2t"],
+    ["H5U/H5U标准气液机伺服摆布程序/H5U_ASH3-4T(伺服摆布+机械零位）", "plc_h5u", "series_ash", "tube_3_4t"],
+    ["Easy320/Easy320_UFH628_8T(越南华特)", "plc_easy320", "series_ufh", "tube_8t"],
+    ["Easy521/南昌华远/(Easy521)_MFH621-1T-2T+点控电磁阀", "plc_easy521", "series_mfh", "tube_1_2t"],
+    ["Easy521/HY70_Easy521", "plc_easy521", "series_hy", null],
+    ["Easy521/HYD_8(Easy521)", "plc_easy521", null, null],
+    ["Easy521/HBD130_(300)", "plc_easy521", "series_hbd", null],
+  ];
+  for (const [path, plc, series, tube] of cases) {
+    const cfg = extract(path, seeds);
+    assert.equal(cfg.plcModelId, plc, path);
+    assert.equal(cfg.machineSeriesId, series, path);
+    assert.equal(cfg.tubeCountId, tube, path);
+  }
+});

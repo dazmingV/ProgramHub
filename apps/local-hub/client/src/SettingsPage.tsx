@@ -3,35 +3,12 @@ import {
   COMMON_CUSTOMER_ID, DIMENSION_KINDS, type DictionaryTerm, type DimensionKind, type LocalHubSettings, type SnapshotV1,
 } from "@program-hub/core";
 import { ApiError, request, useAction, type Hub, type Stats } from "./api";
-import { Feedback, Icon, labels, Modal, time } from "./ui";
+import { Feedback, Icon, labels, time } from "./ui";
 import { TermEditor, type Editor } from "./TermEditor";
 
-export function SettingsPage({ hub, dirty, onStopped }: { hub: Hub; dirty: boolean; onStopped: () => void }) {
-  const [confirming, setConfirming] = useState(false);
-  const shutdown = useAction();
-  const stop = () => shutdown.run(async () => {
-    await request("shutdown", "POST", { confirm: true });
-    onStopped();
-  });
-  const cancel = () => { setConfirming(false); shutdown.clear(); };
+export function SettingsPage({ hub }: { hub: Hub }) {
   return <>
-    <div className="page-head between">
-      <h1>词典与设置</h1>
-      <button onClick={() => setConfirming(true)} disabled={hub.scanning}><Icon name="power" />关闭本地服务</button>
-    </div>
-    {confirming && <Modal title="关闭本地服务？" close={cancel} busy={shutdown.pending}>
-      <div className="modal-body stack">
-        <p>所有程序中心页面都会断开连接。已保存的数据会保留。</p>
-        {dirty && <p className="danger">当前目录与扫描设置尚未保存，关闭后将丢失这些修改。</p>}
-        {shutdown.pending && <p role="status">正在等待当前操作完成并关闭服务…</p>}
-        <Feedback {...shutdown} />
-      </div>
-      <div className="modal-foot">
-        <button disabled={shutdown.pending} onClick={cancel}>取消</button>
-        <button className="primary" disabled={shutdown.pending} onClick={stop}>
-          {shutdown.pending ? "正在关闭…" : "确认关闭"}</button>
-      </div>
-    </Modal>}
+    <div className="page-head"><h1>词典与设置</h1></div>
     <div className="settings-grid">
       <Directories hub={hub} key={JSON.stringify(hub.settings)} />
       <Dictionary hub={hub} />
@@ -136,7 +113,7 @@ function Dictionary({ hub }: { hub: Hub }) {
   });
   return <section className="card pad stack dictionary">
     <div className="between"><h2><Icon name="book" size={20} />配置词典</h2>
-      <button className="link" disabled={action.pending} onClick={seed}>一键导入汇川常用词典</button></div>
+      <button className="link" disabled={action.pending} onClick={seed}>一键导入</button></div>
     <div className="tabs">{DIMENSION_KINDS.map((k) => <button key={k} aria-pressed={k === kind}
       onClick={() => { setKind(k); action.clear(); }}>{labels[k]}</button>)}</div>
     <div className="between"><span className="muted">{items.length} 个词项</span>
