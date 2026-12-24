@@ -5,6 +5,7 @@ import { extname, resolve, sep } from "node:path";
 import { finished } from "node:stream/promises";
 
 import type { FlexibleFilterQuery } from "@program-hub/core";
+import { chooseDirectory } from "./directory-dialog.js";
 import { exportProgram, revealExportRecord, revealProgram, ZipQueue } from "./exporter.js";
 import { actions, Repository, type RecordQuery } from "./repository.js";
 import { indexVersion, programIndex } from "./index-cache.js";
@@ -57,6 +58,7 @@ const tryServeStatic = (reqPath: string, staticDir: string, res: ServerResponse)
 export interface LocalHubServerOptions {
   readonly db: LocalHubDatabase;
   readonly staticDir?: string;
+  readonly chooseDirectory?: typeof chooseDirectory;
   readonly updates?: Updates;
   readonly revealFile?: Parameters<typeof revealExportRecord>[2];
   readonly reveal?: typeof revealProgram;
@@ -142,6 +144,8 @@ async function route(req: IncomingMessage, url: URL, options: LocalHubServerOpti
         dbPath: db.path, stats: getDatabaseStats(db) };
     case "GET /api/settings": return repo.getSettings();
     case "PUT /api/settings": return repo.updateSettings(body);
+    case "POST /api/dialogs/directory":
+      return (options.chooseDirectory ?? chooseDirectory)(oneOf(body.purpose, ["svn", "export"]));
     case "POST /api/scan": {
       const full = body.full === undefined ? false : bool(body.full);
       const version = indexVersion(db);

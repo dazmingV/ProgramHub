@@ -205,7 +205,9 @@ nav button[aria-current]::after { content: ""; position: absolute; bottom: -1px;
 button.token { min-height: 28px; white-space: normal; border: 0; max-width: 100%; }
 .suggest-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: -4px; }
 .suggest-row .choices { margin-top: 0; }
-.directory { field-sizing: content; overflow-wrap: anywhere; resize: vertical; }
+.directory-field > label { display: block; }
+.directory-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; margin-top: 6px; }
+.directory-picker button { min-height: 38px; }
 .settings-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 20px; }
 .sync { grid-column: 1/-1; }
 .import-row, .record-filters { display: grid; align-items: end; gap: 14px; }

@@ -57,7 +57,7 @@ try {
   write(core + "package.json", JSON.stringify({ name: "@program-hub/core", type: "module", exports: "./index.js" }));
   for (const file of ["extractor", "index", "matcher", "normalize", "seed", "types"])
     include("packages/core/dist/" + file + ".js", core + file + ".js");
-  for (const file of ["app", "db", "exporter", "index-cache", "index", "launcher", "paths", "release", "repository",
+  for (const file of ["app", "background", "db", "directory-dialog", "exporter", "index-cache", "index", "launcher", "paths", "release", "repository",
     "scanner", "snapshot", "updates", "validation", "zip-worker", "zip"])
     include("apps/local-hub/dist/server/" + file + ".js", "app/server/" + file + ".js");
   const client = "apps/local-hub/dist/client/";
@@ -67,7 +67,7 @@ try {
     include(client + "assets/" + file, "app/client/assets/" + file);
   }
   write("启动程序中心.bat", ['@echo off','chcp 65001 >nul','setlocal DisableDelayedExpansion','cd /d "%~dp0" || exit /b 1',
-    'set "NODE_OPTIONS="','set "NODE_PATH="','"runtime\\node.exe" "app\\server\\launcher.js"','if errorlevel 1 pause',''].join("\r\n"));
+    'set "NODE_OPTIONS="','set "NODE_PATH="','"runtime\\node.exe" "app\\server\\background.js" "app\\server\\launcher.js"','if errorlevel 1 pause',''].join("\r\n"));
   write("更新目录.txt", "");
   write("使用说明.txt", "\ufeff" + readFileSync(join(root, "docs/windows-quickstart.txt"), "utf8").replace(/\r?\n/gu,"\r\n"));
   // ZIP 使用本机时间。同一份产物重打时固定时间，避免校验码随打包时间变化。

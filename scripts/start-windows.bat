@@ -53,19 +53,8 @@ powershell.exe -NoLogo -NoProfile -NonInteractive -Command ^
   "throw ('端口 ' + $port + ' 尚未释放，请等待旧服务完成操作后重试或更换 PROGRAM_HUB_PORT。')"
 if errorlevel 1 goto failed
 
-start "" /b powershell.exe -NoLogo -NoProfile -NonInteractive -Command ^
-  "$url = 'http://127.0.0.1:' + [int]$env:PROGRAM_HUB_PORT;" ^
-  "$timer = [Diagnostics.Stopwatch]::StartNew();" ^
-  "while ($timer.ElapsedMilliseconds -lt 15000) {" ^
-  "  $ready = $false;" ^
-  "  try { $ready = (Invoke-WebRequest -UseBasicParsing -MaximumRedirection 0 -Uri ($url + '/api/health') -TimeoutSec 1 -ErrorAction Stop).StatusCode -eq 200 } catch {};" ^
-  "  if ($ready) { Start-Process $url; exit 0 };" ^
-  "  Start-Sleep -Milliseconds 300" ^
-  "};" ^
-  "Write-Host ('等待程序中心就绪超时，请检查启动信息。地址为 ' + $url)"
-
-rem 保留完整入口路径，供下次启动时识别本程序的监听进程。
-node apps\local-hub\dist\server\index.js
+rem 后台启动器等待服务就绪后退出，关闭终端不会停止服务。
+node apps\local-hub\dist\server\background.js apps\local-hub\dist\server\index.js
 if errorlevel 1 goto failed
 exit /b 0
 

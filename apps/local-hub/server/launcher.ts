@@ -123,7 +123,8 @@ async function run() {
       rollback = true;
       continue;
     }
-    if (!next && !rollback && process.platform === "win32") {
+    if (!next && !rollback && process.platform === "win32"
+      && process.env.PROGRAM_HUB_SKIP_BROWSER !== "1" && process.env.PROGRAM_HUB_NO_BROWSER !== "1") {
       execFile("rundll32.exe", ["url.dll,FileProtocolHandler", url(port)], { shell: false },
         (error) => { if (error) console.log("请在浏览器中打开", url(port)); });
     }

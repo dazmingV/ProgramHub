@@ -10,10 +10,12 @@ import { fixture } from "./fixture.test-helper.js";
 import { exportSnapshot, importSnapshot } from "./snapshot.js";
 import { scanPrograms } from "./scanner.js";
 
-async function api(t: TestContext, beforeReveal?: () => Promise<void>) {
+async function api(t: TestContext, beforeReveal?: () => Promise<void>,
+  chooseDirectory?: (purpose: unknown) => Promise<{ path: string | null }>) {
   const ctx = fixture(t);
   const reveals: string[] = [];
   const server = createLocalHubServer({
+    ...(chooseDirectory && { chooseDirectory }),
     revealFile: async (path) => { reveals.push(path); return { revealed: true }; },
     db: ctx.db, reveal: async (_, p) => {
       assert.equal(p.displayName, "标准");
@@ -163,6 +165,18 @@ it("rejects overlapping scans per server and releases the guard after failure or
   }
   await call("scan", "POST");
   await call("scan", "POST", { full: true });
+});
+
+it("returns native directory selections through the local API", async (t) => {
+  const purposes: unknown[] = [];
+  const { call } = await api(t, undefined, async (purpose) => {
+    purposes.push(purpose);
+    return { path: purpose === "svn" ? "G:\\Company\\PLC" : null };
+  });
+  assert.deepEqual(await call("dialogs/directory", "POST", { purpose: "svn" }), { path: "G:\\Company\\PLC" });
+  assert.deepEqual(await call("dialogs/directory", "POST", { purpose: "export" }), { path: null });
+  await call("dialogs/directory", "POST", { purpose: "invalid" }, 400);
+  assert.deepEqual(purposes, ["svn", "export"]);
 });
 
 it("serves settings and dictionary CRUD, rejects malformed requests and protects common", async (t) => {

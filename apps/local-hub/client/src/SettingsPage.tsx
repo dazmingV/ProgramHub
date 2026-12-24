@@ -17,11 +17,30 @@ export function SettingsPage({ hub, children }: { hub: Hub; children?: ReactNode
   </>;
 }
 
+type DirectoryField = "svnRootPath" | "exportRootPath";
+
+function DirectoryInput({ field, label, value, placeholder, picking, onChange, onPick }: {
+  field: DirectoryField; label: string; value: string; placeholder: string; picking: boolean;
+  onChange: (value: string) => void; onPick: (field: DirectoryField) => void;
+}) {
+  return <div className="directory-field">
+    <label htmlFor={field}>{label}</label>
+    <div className="directory-picker">
+      <input id={field} aria-label={label} value={value} placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)} />
+      <button type="button" aria-label={"选择" + label} onClick={() => onPick(field)}>
+        <Icon name="folder" size={16} />{picking ? "正在选择…" : "选择目录"}
+      </button>
+    </div>
+  </div>;
+}
+
 function Directories({ hub }: { hub: Hub }) {
   const [draft, setDraft] = useState(hub.settings);
   const [full, setFull] = useState(false);
   const [ignore, setIgnore] = useState("");
   const [patterns, setPatterns] = useState(draft.cleanExcludePatterns.join("\n"));
+  const [picking, setPicking] = useState<DirectoryField>();
   const action = useAction();
   const result = hub.lastScan;
   const change = (patch: Partial<LocalHubSettings>) => setDraft({ ...draft, ...patch });
@@ -42,13 +61,23 @@ function Directories({ hub }: { hub: Hub }) {
     hub.refresh();
     return "设置已保存。";
   });
+  const pick = (field: DirectoryField) => {
+    setPicking(field);
+    void action.run(async () => {
+      const result = await request<{ path: string | null }>("dialogs/directory", "POST",
+        { purpose: field === "svnRootPath" ? "svn" : "export" });
+      if (result.path) change(field === "svnRootPath" ? { svnRootPath: result.path } : { exportRootPath: result.path });
+    }).finally(() => setPicking(undefined));
+  };
   return <section className="card pad stack">
     <h2><Icon name="folder" size={20} />目录与扫描</h2>
     <fieldset className="stack" disabled={action.pending || hub.scanning}>
-      <label>SVN 根目录<textarea className="directory" rows={2} aria-label="SVN 根目录" value={draft.svnRootPath} placeholder="填写本机 SVN 工作副本的绝对路径"
-        onChange={(e) => change({ svnRootPath: e.target.value.replace(/[\r\n]/gu, "") })} /></label>
-      <label>导出目录<textarea className="directory" rows={2} aria-label="导出目录" value={draft.exportRootPath} placeholder="选择 SVN 工作副本以外的目录"
-        onChange={(e) => change({ exportRootPath: e.target.value.replace(/[\r\n]/gu, "") })} /></label>
+      <DirectoryInput field="svnRootPath" label="SVN 根目录" value={draft.svnRootPath}
+        placeholder="填写或选择本机 SVN 工作副本的绝对路径" picking={picking === "svnRootPath"}
+        onChange={(svnRootPath) => change({ svnRootPath })} onPick={pick} />
+      <DirectoryInput field="exportRootPath" label="导出目录" value={draft.exportRootPath}
+        placeholder="填写或选择 SVN 工作副本以外的目录" picking={picking === "exportRootPath"}
+        onChange={(exportRootPath) => change({ exportRootPath })} onPick={pick} />
       <div><label htmlFor="ignore">忽略目录</label>
         <div className="inline"><input id="ignore" value={ignore} placeholder="输入目录名，按回车添加"
           onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) add(); }}
@@ -69,7 +98,8 @@ function Directories({ hub }: { hub: Hub }) {
         <small>默认快速增量扫描。仅改动工程子目录内的文件时，请勾选全量深扫以刷新统计。</small>
       </div>
       <div className="inline">
-        <button className={dirty ? "primary" : ""} disabled={!dirty} onClick={save}>{action.pending ? "保存中…" : "保存设置"}</button>
+        <button className={dirty ? "primary" : ""} disabled={!dirty} onClick={save}>
+          {action.pending && !picking ? "保存中…" : "保存设置"}</button>
         <button className={dirty ? "" : "primary"} disabled={dirty || !draft.svnRootPath}
           onClick={() => { action.clear(); hub.scan(full); }}><Icon name="scan" />{hub.scanning ? "扫描中…" : "立即只读扫描"}</button>
         {dirty && <small>先保存设置</small>}
