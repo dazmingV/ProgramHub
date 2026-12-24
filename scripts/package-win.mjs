@@ -57,7 +57,7 @@ try {
   write(core + "package.json", JSON.stringify({ name: "@program-hub/core", type: "module", exports: "./index.js" }));
   for (const file of ["extractor", "index", "matcher", "normalize", "seed", "types"])
     include("packages/core/dist/" + file + ".js", core + file + ".js");
-  for (const file of ["app", "background", "db", "directory-dialog", "exporter", "index-cache", "index", "launcher", "paths", "release", "repository",
+  for (const file of ["app", "background", "daemon", "db", "directory-dialog", "exporter", "index-cache", "index", "launcher", "paths", "release", "repository",
     "scanner", "snapshot", "updates", "validation", "zip-worker", "zip"])
     include("apps/local-hub/dist/server/" + file + ".js", "app/server/" + file + ".js");
   const client = "apps/local-hub/dist/client/";

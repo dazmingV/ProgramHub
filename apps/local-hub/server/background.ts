@@ -1,9 +1,16 @@
 import { execFile, spawn } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { resolveDefaultDbPath } from "./db.js";
+
+export interface BackgroundLaunchConfig {
+  entry: string;
+  env: Record<string, string>;
+  stdout: string;
+  stderr: string;
+}
 
 export function configuredPort(value = process.env.PROGRAM_HUB_PORT): number {
   const parsed = Number(value ?? "4310");
@@ -31,12 +38,63 @@ async function healthy(port: number): Promise<boolean> {
 function openBrowser(port: number): void {
   if (process.env.PROGRAM_HUB_NO_BROWSER === "1") return;
   const url = `http://127.0.0.1:${port}`;
-  execFile("rundll32.exe", ["url.dll,FileProtocolHandler", url], { shell: false }, (error) => {
-    if (error) console.log("请在浏览器中打开", url);
+  try {
+    const child = spawn("rundll32.exe", ["url.dll,FileProtocolHandler", url], {
+      shell: false, detached: true, windowsHide: true, stdio: "ignore",
+    });
+    child.once("error", () => console.log("请在浏览器中打开", url));
+    child.unref();
+  } catch {
+    console.log("请在浏览器中打开", url);
+  }
+}
+
+export function buildLaunchConfig(entry: string, env: NodeJS.ProcessEnv,
+  stdout: string, stderr: string): BackgroundLaunchConfig {
+  const forwarded: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (key.startsWith("PROGRAM_HUB_") && typeof value === "string") forwarded[key] = value;
+  }
+  forwarded.PROGRAM_HUB_SKIP_BROWSER = "1";
+  return { entry, env: forwarded, stdout, stderr };
+}
+
+const WMI_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  "$startup = ([wmiclass]'Win32_ProcessStartup').CreateInstance()",
+  "$startup.ShowWindow = 0",
+  "$result = ([wmiclass]'Win32_Process').Create($env:PROGRAM_HUB_LAUNCH_COMMAND, $env:PROGRAM_HUB_LAUNCH_CWD, $startup)",
+  "if ($result.ReturnValue -ne 0) { Write-Error ('创建后台进程失败，返回码 ' + $result.ReturnValue); exit 5 }",
+  "Write-Output ('PID=' + $result.ProcessId)",
+].join("; ");
+
+function launchWithWmi(command: string, cwd: string): Promise<number> {
+  return new Promise((resolvePromise, reject) => {
+    execFile("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WMI_SCRIPT], {
+      encoding: "utf8", windowsHide: true, timeout: 20000, maxBuffer: 64 * 1024,
+      env: { ...process.env, PROGRAM_HUB_LAUNCH_COMMAND: command, PROGRAM_HUB_LAUNCH_CWD: cwd },
+    }, (error, stdout, stderr) => {
+      if (error) {
+        reject(new Error(stderr.trim() || error.message));
+        return;
+      }
+      const match = /PID=(\d+)/u.exec(stdout);
+      if (!match) { reject(new Error("无法确认后台进程编号。")); return; }
+      resolvePromise(Number(match[1]));
+    });
   });
 }
 
-/** 启动独立隐藏进程；当前终端只负责等待就绪，可随后退出而不影响服务。 */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 由系统后台创建隐藏服务进程；当前终端只等待就绪，可退出且不影响服务。 */
 export async function startInBackground(entry: string): Promise<void> {
   if (process.platform !== "win32") throw new Error("后台启动器仅用于 Windows。");
   const target = resolve(entry);
@@ -52,23 +110,24 @@ export async function startInBackground(entry: string): Promise<void> {
   mkdirSync(logDir, { recursive: true });
   const stdoutPath = join(logDir, "background.out.log");
   const stderrPath = join(logDir, "background.err.log");
-  const stdout = openSync(stdoutPath, "a");
-  const stderr = openSync(stderrPath, "a");
-  let child;
+  const configPath = join(logDir, `launch-${process.pid}.json`);
+  const daemon = join(import.meta.dirname, "daemon.js");
+  writeFileSync(configPath, JSON.stringify(buildLaunchConfig(target, process.env, stdoutPath, stderrPath)));
+
+  const command = `"${process.execPath}" "${daemon}" "${configPath}"`;
+  const cwd = dirname(target);
+  let pid: number | undefined;
   try {
-    child = spawn(process.execPath, [target], {
-      cwd: dirname(target), detached: true, windowsHide: true,
-      stdio: ["ignore", stdout, stderr],
-      env: { ...process.env, PROGRAM_HUB_SKIP_BROWSER: "1" },
+    pid = await launchWithWmi(command, cwd);
+  } catch {
+    // 系统后台创建失败时退回独立进程方式。
+    const fallback = spawn(process.execPath, [daemon, configPath], {
+      cwd, detached: true, windowsHide: true, stdio: "ignore", env: process.env,
     });
-  } finally {
-    closeSync(stdout);
-    closeSync(stderr);
+    fallback.once("error", () => { /* 由健康检查超时报错 */ });
+    fallback.unref();
+    pid = fallback.pid;
   }
-  child.unref();
-  const status: { failure: Error | null } = { failure: null };
-  child.once("error", (error) => { status.failure = error; });
-  child.once("exit", (code) => { status.failure = new Error(`后台服务提前退出（代码 ${code ?? "未知"}）。`); });
 
   const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
@@ -78,7 +137,9 @@ export async function startInBackground(entry: string): Promise<void> {
       openBrowser(port);
       return;
     }
-    if (status.failure) throw new Error(`${status.failure.message} 日志：${stderrPath}`);
+    if (pid !== undefined && !alive(pid)) {
+      throw new Error(`后台服务提前退出。请查看日志：${stderrPath}`);
+    }
     await new Promise((done) => setTimeout(done, 250));
   }
   throw new Error(`等待后台服务就绪超时，请检查日志：${stderrPath}`);
@@ -87,8 +148,8 @@ export async function startInBackground(entry: string): Promise<void> {
 const invoked = process.argv[1] ? resolve(process.argv[1]) : "";
 if (invoked && invoked === fileURLToPath(import.meta.url)) {
   const entry = process.argv[2] ?? "";
-  startInBackground(entry).catch((error: unknown) => {
+  startInBackground(entry).then(() => { process.exit(0); }, (error: unknown) => {
     console.error("启动失败：", error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
+    process.exit(1);
   });
 }

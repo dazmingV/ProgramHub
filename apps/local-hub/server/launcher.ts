@@ -1,6 +1,6 @@
 // 绿色版独立启动器。旧进程完全退出后再备份，新版本与当前版本永不共用程序目录。
 import { execFile, fork } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { resolveDefaultDbPath } from "./db.js";
@@ -23,12 +23,33 @@ function versionRoot(id: string) {
 function start(id: string, db: string, trial = false, rollback = false) {
   const root = versionRoot(id);
   const release = validateRelease(JSON.parse(readFileSync(safeTarget(root, "app/release.json"), "utf8")));
+  const outLog = process.env.PROGRAM_HUB_LOG_OUT;
+  const errLog = process.env.PROGRAM_HUB_LOG_ERR;
+  let stdio: Array<"ignore" | "ipc" | number> | undefined;
+  if (outLog && errLog) {
+    const stdout = openSync(outLog, "a");
+    const stderr = openSync(errLog, "a");
+    stdio = ["ignore", stdout, stderr, "ipc"];
+    const child = fork(safeTarget(root, "app/server/index.js"), [], {
+      execPath: process.platform === "win32" ? safeTarget(root, "runtime/node.exe") : process.execPath,
+      cwd: root, execArgv: [], stdio,
+      env: { ...process.env, PROGRAM_HUB_HOME: home, PROGRAM_HUB_DB_PATH: db,
+        PROGRAM_HUB_TRIAL: trial ? "1" : "0", PROGRAM_HUB_ROLLBACK: rollback ? "1" : "0" },
+    });
+    closeSync(stdout);
+    closeSync(stderr);
+    return monitor(child, release, trial);
+  }
   const child = fork(safeTarget(root, "app/server/index.js"), [], {
     execPath: process.platform === "win32" ? safeTarget(root, "runtime/node.exe") : process.execPath,
     cwd: root, execArgv: [],
     env: { ...process.env, PROGRAM_HUB_HOME: home, PROGRAM_HUB_DB_PATH: db,
       PROGRAM_HUB_TRIAL: trial ? "1" : "0", PROGRAM_HUB_ROLLBACK: rollback ? "1" : "0" },
   });
+  return monitor(child, release, trial);
+}
+
+function monitor(child: ReturnType<typeof fork>, release: ReturnType<typeof validateRelease>, trial: boolean) {
   let next = "";
   const interrupt = () => { child.kill("SIGTERM"); };
   process.on("SIGINT", interrupt);
