@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { existingRoot, inside, rootPath, safeTarget } from "./paths.js";
 import { maxPackage, newer, parseManifest, unpackRelease, validateRelease, type Release } from "./release.js";
-import { check, HubError } from "./validation.js";
+import { check, HubError, object, string } from "./validation.js";
 
 export function checkDestination(path: string, svn: string) {
   for (let p = resolve(path); ; p = dirname(p)) {
@@ -63,13 +63,72 @@ async function upload(req: IncomingMessage) {
   return Buffer.concat(chunks);
 }
 
+export type VersionEntry = { id: string; version: string; activatedAt: string };
+export type VersionHistory = { current: string; versions: VersionEntry[] };
+
+function versionId(value: unknown) {
+  const id = string(value);
+  check(id === "" || /^version-[a-f0-9-]{36}$/u.test(id), "版本目录无效。");
+  return id;
+}
+
+export function readVersionHistory(home: string): VersionHistory {
+  const path = join(home, "version-history.json");
+  if (!existsSync(path)) return { current: "", versions: [] };
+  const data = object(JSON.parse(readFileSync(path, "utf8")));
+  check(Array.isArray(data.versions) && data.versions.length <= 100, "版本记录格式不正确。");
+  const versions = data.versions.map((value) => {
+    const entry = object(value);
+    const activatedAt = string(entry.activatedAt);
+    check(Number.isFinite(Date.parse(activatedAt)), "版本记录时间无效。");
+    return { id: versionId(entry.id), activatedAt,
+      version: validateRelease({ version: entry.version, notes: "", publicKey: "" }).version };
+  });
+  check(new Set(versions.map((entry) => entry.id)).size === versions.length, "版本记录目录重复。");
+  return { current: versionId(data.current), versions };
+}
+
+function writeVersionHistory(home: string, history: VersionHistory) {
+  const temp = join(home, "version-history-" + randomUUID() + ".tmp");
+  writeFileSync(temp, JSON.stringify(history, null, 2) + "\n", { flag: "wx" });
+  renameSync(temp, join(home, "version-history.json"));
+}
+
 export class Updates {
   readonly release: Release;
   readonly home: string;
+  readonly id: string;
   private busy = false;
   constructor(home: string, app: string, readonly activate: (folder: string) => Promise<void>) {
     this.home = existingRoot(home);
-    this.release = validateRelease(JSON.parse(readFileSync(safeTarget(existingRoot(app), "release.json"), "utf8")));
+    const appRoot = existingRoot(app);
+    const container = dirname(appRoot);
+    this.id = appRoot !== this.home && basename(appRoot) === "app" && dirname(container) === this.home
+      ? versionId(basename(container)) : "";
+    this.release = validateRelease(JSON.parse(readFileSync(safeTarget(appRoot, "release.json"), "utf8")));
+  }
+
+  private releaseAt(id: string) {
+    const root = id ? existingRoot(safeTarget(this.home, id)) : this.home;
+    const app = existsSync(join(root, "app", "release.json")) ? join(root, "app") : root;
+    return validateRelease(JSON.parse(readFileSync(safeTarget(app, "release.json"), "utf8")));
+  }
+
+  started() {
+    const history = readVersionHistory(this.home);
+    const pointer = join(this.home, "active.txt");
+    const previous = existsSync(pointer) ? versionId(readFileSync(pointer, "utf8").trim()) : "";
+    const now = new Date().toISOString();
+    if (previous !== this.id && !history.versions.some((entry) => entry.id === previous)) {
+      history.versions.push({ id: previous, version: this.releaseAt(previous).version, activatedAt: now });
+    }
+    const current = history.versions.find((entry) => entry.id === this.id);
+    if (current) {
+      check(current.version === this.release.version, "版本记录与运行版本不一致。");
+      if (history.current !== this.id) current.activatedAt = now;
+    } else history.versions.push({ id: this.id, version: this.release.version, activatedAt: now });
+    history.current = this.id;
+    writeVersionHistory(this.home, history);
   }
 
   private source() {
@@ -80,12 +139,62 @@ export class Updates {
   }
 
   async status() {
+    const history = readVersionHistory(this.home);
     const folder = this.source();
-    if (!folder) return { configured: false };
+    if (!folder) return { configured: false, history };
     const data = await readSource(folder, "latest.json", 16384, 4000);
     const info = parseManifest(JSON.parse(data.toString()), this.release.publicKey);
     const latest = newer(info.version, this.release.version) ? { version: info.version, notes: info.notes } : null;
-    return { configured: true, latest };
+    return { configured: true, latest, history };
+  }
+
+  async rollback(value: unknown, svn: string) {
+    if (this.busy) throw new HubError(409, "正在处理版本切换，请稍候。");
+    this.busy = true;
+    let created = "";
+    try {
+      checkDestination(this.home, svn);
+      const input = object(value);
+      check(input.confirm === true, "请确认回退版本。");
+      const id = versionId(input.id);
+      check(id !== this.id, "该版本已经在运行。");
+      const target = readVersionHistory(this.home).versions.find((entry) => entry.id === id);
+      check(target, "历史版本不存在或已被清理。");
+      const release = this.releaseAt(id);
+      check(release.version === target.version, "历史版本文件与记录不一致。");
+      check(!this.release.publicKey || release.publicKey === this.release.publicKey,
+        "不能回退到未签名或其他发布者的版本。");
+      let activationId = id;
+      if (!id) {
+        // 首包启动器可能仍是旧版，不能把空目录 ID 当作切换请求。复制为独立版本即可兼容。
+        activationId = "version-" + randomUUID();
+        created = activationId;
+        const destination = join(this.home, activationId);
+        mkdirSync(destination);
+        for (const name of ["app", "runtime", "licenses"]) {
+          const source = join(this.home, name);
+          if (existsSync(source)) cpSync(source, join(destination, name), { recursive: true, force: false, errorOnExist: true });
+        }
+        check(this.releaseAt(activationId).version === target.version, "首包回退副本不完整。");
+      }
+      const previousHistory = readVersionHistory(this.home);
+      const nextHistory = { current: activationId, versions: [...previousHistory.versions] };
+      if (!nextHistory.versions.some((entry) => entry.id === activationId)) {
+        nextHistory.versions.push({ id: activationId, version: target.version, activatedAt: new Date().toISOString() });
+      }
+      writeVersionHistory(this.home, nextHistory);
+      try { await this.activate(activationId); }
+      catch (error) {
+        writeVersionHistory(this.home, previousHistory);
+        throw error;
+      }
+      return { version: target.version, rollback: true };
+    } catch (error) {
+      this.busy = false;
+      if (created) rmSync(join(this.home, created), { recursive: true, force: true });
+      if (error instanceof HubError) throw error;
+      throw new HubError(400, "无法回退，请检查历史版本目录是否完整。");
+    }
   }
 
   async apply(req: IncomingMessage, svn: string) {
@@ -94,7 +203,6 @@ export class Updates {
     try {
       checkDestination(this.home, svn);
       const checksum = String(req.headers["x-package-hash"] ?? "").trim().toLowerCase();
-      if (!this.release.publicKey) check(/^[a-f0-9]{64}$/u.test(checksum), "请输入发布者单独提供的 SHA-256。");
       const version = req.headers["x-package-version"];
       let zip: Buffer;
       let expected = checksum;
@@ -103,8 +211,8 @@ export class Updates {
         check(folder, "未配置更新目录。");
         const info = parseManifest(JSON.parse((await readSource(folder, "latest.json", 16384, 4000)).toString()), this.release.publicKey);
         check(info.version === version && newer(info.version, this.release.version), "更新版本已变化，请重新检查。");
-        if (!this.release.publicKey) check(checksum === info.sha256, "校验码与发布者提供的值不一致。");
-        expected = info.sha256;
+        if (!this.release.publicKey) expected = info.sha256;
+        else if (checksum) check(checksum === info.sha256, "校验码与发布者提供的值不一致。");
         zip = await readSource(folder, "ProgramHub-v" + info.version + "-Windows-x64.zip", maxPackage, 90000);
       } else zip = await upload(req);
       const next = "version-" + randomUUID();

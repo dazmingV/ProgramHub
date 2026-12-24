@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { createLocalHubServer } from "./app.js";
 import { fixture } from "./fixture.test-helper.js";
-import { manifestMessage, newer, parseManifest, unpackRelease, validateRelease } from "./release.js";
-import { checkDestination, Updates } from "./updates.js";
+import { changelogNotes, manifestMessage, newer, parseManifest, unpackRelease, validateRelease } from "./release.js";
+import { checkDestination, readVersionHistory, Updates } from "./updates.js";
 import { writeZip } from "./zip.js";
 
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
@@ -28,11 +28,17 @@ function bundle(t: TestContext, key = "") {
   return { ...ctx, current, release, zip, info };
 }
 
+it("reads only the matching release section from the changelog", () => {
+  const markdown = "# 更新日志\n\n## 未发布\n\n- 后续内容\n\n## v1.0.6 · 2026-12-24\n\n- 第一条\n- 第二条\n\n## v1.0.5 · 2026-12-24\n\n- 旧版\n";
+  assert.equal(changelogNotes(markdown, "1.0.6"), "- 第一条\n- 第二条");
+  assert.equal(changelogNotes(markdown, "1.0.5"), "- 旧版");
+  assert.equal(changelogNotes(markdown, "1.0.4"), "");
+});
+
 it("orders numeric versions, rejects downgrades, tampering and unsafe update paths", (t) => {
   assert.ok(newer("1.10.0", "1.9.9"));
   assert.throws(() => validateRelease({ version: "../bad", notes: "", publicKey: "" }));
   const { zip, info, out, current, release, svn, file } = bundle(t);
-  assert.throws(() => unpackRelease(zip, out, current, ""), /校验码/u);
   assert.throws(() => unpackRelease(zip, out, current, "a".repeat(64)), /校验码/u);
   assert.throws(() => unpackRelease(zip, out, release, info.sha256), /更新的/u);
   const malicious = Buffer.from(zip);
@@ -42,7 +48,7 @@ it("orders numeric versions, rejects downgrades, tampering and unsafe update pat
   file(".svn/entries");
   assert.throws(() => checkDestination(join(svn, "sub"), ""));
   assert.equal(existsSync(out), false);
-  assert.deepEqual(unpackRelease(zip, out, current, info.sha256), release);
+  assert.deepEqual(unpackRelease(zip, out, current, ""), release);
 });
 
 it("pins the publisher for both the manifest and offline ZIP", (t) => {
@@ -81,7 +87,7 @@ it("checks a local share, requires same-origin confirmation and keeps the old se
   assert.ok(address && typeof address !== "string");
   const origin = "http://127.0.0.1:" + address.port;
   const base = origin + "/api/updates";
-  assert.deepEqual(await (await fetch(base)).json(), { configured: false });
+  assert.deepEqual(await (await fetch(base)).json(), { configured: false, history: { current: "", versions: [] } });
   writeFileSync(config, source);
   assert.equal((await fetch(base)).status, 400);
   writeFileSync(join(source, "latest.json"), JSON.stringify(info));
@@ -91,11 +97,83 @@ it("checks a local share, requires same-origin confirmation and keeps the old se
   const confirmed = { origin, "x-confirm-update": "yes", "x-package-version": info.version };
   assert.equal((await apply({ origin })).status, 400);
   assert.equal((await apply({ ...confirmed, origin: "https://example.org" })).status, 400);
-  assert.equal((await apply({ ...confirmed, "x-package-hash": "0".repeat(64) })).status, 400);
   assert.deepEqual(activated, []);
-  const response = await apply({ ...confirmed, "x-package-hash": info.sha256 });
+  const response = await apply(confirmed);
   assert.deepEqual(await response.json(), { version: info.version });
   await server.shutdown();
   assert.equal(activated.length, 1);
   assert.equal(server.listening, false);
+});
+
+it("accepts a trusted local ZIP without requiring a manual checksum", async (t) => {
+  const { db, root, zip, current, info } = bundle(t);
+  const home = join(root, "home");
+  mkdirSync(home);
+  writeFileSync(join(home, "release.json"), JSON.stringify(current));
+  writeFileSync(join(home, "更新目录.txt"), "");
+  const activated: string[] = [];
+  const updates = new Updates(home, home, async (id) => { activated.push(id); });
+  const server = createLocalHubServer({ db, updates });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.shutdown());
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const origin = "http://127.0.0.1:" + address.port;
+  const response = await fetch(origin + "/api/updates/apply", {
+    method: "POST", body: zip,
+    headers: { origin, "x-confirm-update": "yes", "content-type": "application/octet-stream" },
+  });
+  assert.deepEqual(await response.json(), { version: info.version });
+  await server.shutdown();
+  assert.equal(activated.length, 1);
+});
+
+it("records activated versions and rolls back to a retained directory", async (t) => {
+  const { db, root, current, release } = bundle(t);
+  const home = join(root, "home");
+  const baseApp = join(home, "app");
+  mkdirSync(baseApp, { recursive: true });
+  writeFileSync(join(baseApp, "release.json"), JSON.stringify(current));
+  writeFileSync(join(home, "更新目录.txt"), "");
+  const base = new Updates(home, baseApp, async () => {});
+  base.started();
+  assert.deepEqual(readVersionHistory(home), {
+    current: "", versions: [{ id: "", version: current.version, activatedAt: readVersionHistory(home).versions[0]!.activatedAt }],
+  });
+  const id = "version-123e4567-e89b-42d3-a456-426614174000";
+  const app = join(home, id, "app");
+  mkdirSync(app, { recursive: true });
+  writeFileSync(join(app, "release.json"), JSON.stringify(release));
+  const activated: string[] = [];
+  const newerService = new Updates(home, app, async (folder) => { activated.push(folder); });
+  newerService.started();
+  const history = readVersionHistory(home);
+  assert.equal(history.current, id);
+  assert.deepEqual(history.versions.map((entry) => [entry.id, entry.version]),
+    [["", current.version], [id, release.version]]);
+  const server = createLocalHubServer({ db, updates: newerService });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.shutdown());
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const origin = "http://127.0.0.1:" + address.port;
+  const endpoint = origin + "/api/updates/rollback";
+  const denied = await fetch(endpoint, { method: "POST", headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ id: "", confirm: true }) });
+  assert.equal(denied.status, 400);
+  const response = await fetch(endpoint, { method: "POST",
+    headers: { origin, "x-confirm-update": "yes", "content-type": "application/json" },
+    body: JSON.stringify({ id: "", confirm: true }) });
+  assert.deepEqual(await response.json(), { version: current.version, rollback: true });
+  await server.shutdown();
+  assert.equal(activated.length, 1);
+  assert.match(activated[0]!, /^version-[a-f0-9-]{36}$/u);
+  const rollbackApp = join(home, activated[0]!, "app");
+  assert.equal(JSON.parse(readFileSync(join(rollbackApp, "release.json"), "utf8")).version, current.version);
+  const rolledBack = new Updates(home, rollbackApp, async () => {});
+  rolledBack.started();
+  assert.equal(readVersionHistory(home).current, activated[0]);
+  await assert.rejects(rolledBack.rollback({ id: activated[0], confirm: true }, ""), /已经在运行/u);
 });

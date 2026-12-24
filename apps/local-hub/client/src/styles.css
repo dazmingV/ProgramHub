@@ -98,6 +98,8 @@ nav button[aria-current] { color: var(--blue); font-weight: 600; }
 nav button[aria-current]::after { content: ""; position: absolute; bottom: -1px; height: 3px; border-radius: 3px; background: currentColor; left: 0; right: 0; }
 .messages-wrap { position: relative; margin-left: auto; }
 .messages { position: relative; }
+.top-updates { color: var(--muted); white-space: nowrap; padding-inline: 10px; }
+.top-updates:hover:not(:disabled) { color: var(--blue); border-color: currentColor; }
 .shutdown { width: 38px; padding: 0; color: var(--muted); }
 .shutdown:hover:not(:disabled) { color: var(--danger); border-color: currentColor; background: var(--paper); }
 .message-badge {
@@ -247,6 +249,16 @@ dialog.drawer { inset: 0 0 0 auto; width: min(600px, 100vw); margin: 0; height: 
 .modal-body > * { flex-shrink: 0; }
 .modal-foot { border-top: 1px solid var(--line); justify-content: flex-end; flex-wrap: wrap; }
 .save-changes { align-self: flex-end; }
+.release-notes { border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px; }
+.release-notes p { white-space: pre-line; margin: 8px 0; line-height: 1.65; }
+.release-notes small { color: var(--muted); }
+.version-history { border-top: 1px solid var(--line); padding-top: 16px; display: grid; gap: 10px; }
+.version-list { display: grid; gap: 8px; }
+.version-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; }
+.version-row > div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.version-row small { color: var(--muted); }
+.version-current { color: var(--blue); background: var(--tint); border-radius: 5px; padding: 2px 6px; font-size: 12px; }
+.version-row button { white-space: nowrap; padding-inline: 10px; }
 .save-hint, .drawer > :is(.notice,.error) { margin: 0 22px 12px; }
 @media (max-width: 1199px) {
   .record-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }

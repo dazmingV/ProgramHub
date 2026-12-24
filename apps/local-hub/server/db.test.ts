@@ -80,4 +80,27 @@ describe("createLocalHubServer", () => {
       db.close();
     }
   });
+
+  it("exposes the tracked release version in source development mode", async () => {
+    const db = openLocalDatabase(":memory:");
+    const developmentRelease = { version: "1.0.6", modifiedAt: "2026-12-24T00:00:00.000Z", notes: "- 版本记录\n- 回退" };
+    const server = createLocalHubServer({ db, developmentRelease });
+    await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+    try {
+      const address = server.address();
+      assert.ok(address !== null && typeof address === "object");
+      const baseUrl = `http://127.0.0.1:${address.port}`;
+      const health = await (await fetch(`${baseUrl}/api/health`)).json();
+      assert.equal(health.version, "1.0.6");
+      assert.equal(health.development, true);
+      const status = await (await fetch(`${baseUrl}/api/updates`)).json();
+      assert.equal(status.development, true);
+      assert.equal(status.notes, developmentRelease.notes);
+      assert.deepEqual(status.history, { current: "source", versions: [{ id: "source",
+        version: developmentRelease.version, activatedAt: developmentRelease.modifiedAt }] });
+    } finally {
+      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+      db.close();
+    }
+  });
 });

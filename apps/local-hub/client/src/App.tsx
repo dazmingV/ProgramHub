@@ -105,6 +105,9 @@ export function App() {
         <strong>{stats?.availablePrograms ?? stats?.programs ?? "--"}</strong></div>
       <button className="primary" disabled={!hub || action.pending || settingsDirty} onClick={() => scan()}>
         <Icon name="scan" />{action.pending ? "扫描中…" : "立即扫描"}</button>
+      {(health.data?.portable || health.data?.development) && <button className="top-updates" aria-label={"版本与更新 · v" + health.data.version}
+        title={"版本与更新 · v" + health.data.version} disabled={action.pending}
+        onClick={() => { action.clear(); setUpdatesOpen(true); }}><Icon name="sync" size={16} />v{health.data.version}</button>}
       <button className="shutdown" aria-label="关闭本地服务" title="关闭本地服务"
         disabled={!hub || action.pending} onClick={() => setConfirming(true)}><Icon name="power" size={19} /></button>
     </div></header>
@@ -121,16 +124,14 @@ export function App() {
           {shutdown.pending ? "正在关闭…" : "确认关闭"}</button>
       </div>
     </Modal>}
-    {health.data?.portable && <Updates health={health.data} open={updatesOpen} setOpen={setUpdatesOpen}
+    {(health.data?.portable || health.data?.development) && <Updates health={health.data} open={updatesOpen} setOpen={setUpdatesOpen}
       blocked={settingsDirty || action.pending} />}
     <main className={"wrap page-" + page}>
       {health.data?.rollback && <div className="notice" role="status">新版启动失败，已返回 v{health.data.version}。</div>}
       <Feedback {...action} />
       {error ? <div className="card pad"><p role="alert">{error}</p><button onClick={refresh}>重试连接</button></div>
         : !hub ? <p role="status">正在连接本地服务…</p>
-        : page === "settings" ? <SettingsPage hub={hub}>
-          {health.data?.portable && <button onClick={() => setUpdatesOpen(true)}><Icon name="sync" />版本与更新 · v{health.data.version}</button>}
-        </SettingsPage>
+        : page === "settings" ? <SettingsPage hub={hub} />
         : page === "records" ? <RecordsPage hub={hub} /> : <ProgramsPage hub={hub} />}
     </main>
     {toast && <Toast key={toast.id} text={toast.text} onDone={dismissToast} />}

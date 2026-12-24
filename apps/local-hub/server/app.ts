@@ -60,6 +60,7 @@ export interface LocalHubServerOptions {
   readonly staticDir?: string;
   readonly chooseDirectory?: typeof chooseDirectory;
   readonly updates?: Updates;
+  readonly developmentRelease?: { version: string; modifiedAt: string; notes?: string };
   readonly revealFile?: Parameters<typeof revealExportRecord>[2];
   readonly reveal?: typeof revealProgram;
 }
@@ -134,13 +135,25 @@ async function route(req: IncomingMessage, url: URL, options: LocalHubServerOpti
     check(req.headers.origin && req.headers["x-confirm-update"] === "yes", "请从本机页面确认升级。");
     return options.updates.apply(req, repo.getSettings().svnRootPath);
   }
-  if (options.updates && req.method === "GET" && pathname === "/api/updates") return options.updates.status();
+  if (options.updates && req.method === "POST" && pathname === "/api/updates/rollback") {
+    check(req.headers.origin && req.headers["x-confirm-update"] === "yes", "请从本机页面确认回退。");
+    return options.updates.rollback(await readBody(req), repo.getSettings().svnRootPath);
+  }
+  if (req.method === "GET" && pathname === "/api/updates") {
+    if (options.updates) return options.updates.status();
+    if (options.developmentRelease) {
+      const release = options.developmentRelease;
+      return { configured: false, development: true, notes: release.notes ?? "", history: { current: "source",
+        versions: [{ id: "source", version: release.version, activatedAt: release.modifiedAt }] } };
+    }
+  }
   const body = req.method === "GET" ? {} : await readBody(req);
   switch (req.method + " " + pathname) {
     case "GET /api/health":
-      return { status: "ok", version: options.updates?.release.version ?? "0.2.0",
+      return { status: "ok", version: options.updates?.release.version ?? options.developmentRelease?.version ?? "0.2.0",
         ...(options.updates && { portable: true, signed: !!options.updates.release.publicKey,
-          rollback: process.env.PROGRAM_HUB_ROLLBACK === "1" }), nodeVersion: process.version,
+          rollback: process.env.PROGRAM_HUB_ROLLBACK === "1" }),
+        ...(options.developmentRelease && { development: true }), nodeVersion: process.version,
         dbPath: db.path, stats: getDatabaseStats(db) };
     case "GET /api/settings": return repo.getSettings();
     case "PUT /api/settings": return repo.updateSettings(body);
@@ -259,7 +272,7 @@ export const createLocalHubServer = (options: LocalHubServerOptions): Server & {
         pending.add(task);
         try {
           sendJson(res, 200, await task);
-          if (req.method === "POST" && url.pathname === "/api/updates/apply") void shutdown();
+          if (req.method === "POST" && ["/api/updates/apply", "/api/updates/rollback"].includes(url.pathname)) void shutdown();
         }
         finally {
           pending.delete(task);

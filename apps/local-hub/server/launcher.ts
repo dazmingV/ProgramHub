@@ -50,7 +50,7 @@ function start(id: string, db: string, trial = false, rollback = false) {
 }
 
 function monitor(child: ReturnType<typeof fork>, release: ReturnType<typeof validateRelease>, trial: boolean) {
-  let next = "";
+  let next: string | null = null;
   const interrupt = () => { child.kill("SIGTERM"); };
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", interrupt);
@@ -67,7 +67,7 @@ function monitor(child: ReturnType<typeof fork>, release: ReturnType<typeof vali
     const timer = setTimeout(() => fail(new Error("启动超时。")), 20000);
     child.once("close", () => clearTimeout(timer));
     child.on("message", (message: { ready?: number; folder?: string }) => {
-      if (message.folder && !trial) next = message.folder;
+      if (typeof message.folder === "string" && !trial) next = message.folder;
       if (!message.ready) return;
       const port = message.ready;
       void (async () => {
@@ -121,16 +121,16 @@ async function run() {
   checkDestination(home, "");
   checkDestination(dirname(database), "");
   let active = existsSync(pointer) ? readFileSync(safeTarget(home, "active.txt"), "utf8").trim() : "";
-  let next = "";
+  let next: string | null = null;
   let rollback = false;
   while (true) {
     let service: ReturnType<typeof start> | undefined;
     let port: number;
     try {
-      if (next) await preflight(next);
-      service = start(next || active, database, false, rollback);
+      if (next !== null) await preflight(next);
+      service = start(next === null ? active : next, database, false, rollback);
       port = await service.ready;
-      if (next) {
+      if (next !== null) {
         const temp = join(home, next + ".txt");
         writeFileSync(temp, next, { flag: "wx" });
         renameSync(temp, pointer);
@@ -138,13 +138,13 @@ async function run() {
       }
     } catch (error) {
       if (service) { service.interrupt(); await service.exited; }
-      if (!next) throw error;
+      if (next === null) throw error;
       console.error("新版启动失败，正在重新启动原版本。");
-      next = "";
+      next = null;
       rollback = true;
       continue;
     }
-    if (!next && !rollback && process.platform === "win32"
+    if (next === null && !rollback && process.platform === "win32"
       && process.env.PROGRAM_HUB_SKIP_BROWSER !== "1" && process.env.PROGRAM_HUB_NO_BROWSER !== "1") {
       execFile("rundll32.exe", ["url.dll,FileProtocolHandler", url(port)], { shell: false },
         (error) => { if (error) console.log("请在浏览器中打开", url(port)); });
@@ -152,7 +152,7 @@ async function run() {
     rollback = false;
     const code = await service.exited;
     next = service.next();
-    if (code || !next) return code;
+    if (code || next === null) return code;
   }
 }
 

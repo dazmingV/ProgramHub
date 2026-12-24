@@ -31,6 +31,18 @@ export function newer(version: string, current: string) {
   return false;
 }
 
+export function changelogNotes(markdown: string, version: string) {
+  const lines = markdown.split(/\r?\n/u);
+  const heading = "## v" + version;
+  const start = lines.findIndex((line) => line === heading || (line.startsWith(heading) && /\s/u.test(line[heading.length] ?? "")));
+  if (start < 0) return "";
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (lines[i]!.startsWith("## ")) { end = i; break; }
+  }
+  return lines.slice(start + 1, end).join("\n").trim();
+}
+
 export function manifestMessage(info: Manifest) {
   return Buffer.from(JSON.stringify(["ProgramHub-windows-x64", info.version, info.notes, info.sha256]));
 }
@@ -47,7 +59,7 @@ export function parseManifest(value: unknown, key: string): Manifest {
 // 发布器只生成无扩展字段的 ZIP32。只读取已验证字节中的本地文件头，不调用系统解压命令。
 export function unpackRelease(zip: Buffer, target: string, current: Release, expected: string) {
   check(zip.length >= 22 && zip.length <= maxPackage, "升级包大小无效。");
-  if (expected || !current.publicKey) {
+  if (expected) {
     check(/^[a-f0-9]{64}$/u.test(expected) && createHash("sha256").update(zip).digest("hex") === expected,
       "升级包校验码不匹配。");
   }
