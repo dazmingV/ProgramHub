@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { once } from "node:events";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { createLocalHubServer } from "./app.js";
@@ -38,7 +38,7 @@ it("reads only the matching release section from the changelog", () => {
 it("orders numeric versions, rejects downgrades, tampering and unsafe update paths", (t) => {
   assert.ok(newer("1.10.0", "1.9.9"));
   assert.throws(() => validateRelease({ version: "../bad", notes: "", publicKey: "" }));
-  const { zip, info, out, current, release, svn, file } = bundle(t);
+  const { zip, info, out, root, current, release, svn, file } = bundle(t);
   assert.throws(() => unpackRelease(zip, out, current, "a".repeat(64)), /校验码/u);
   assert.throws(() => unpackRelease(zip, out, release, info.sha256), /更新的/u);
   const malicious = Buffer.from(zip);
@@ -49,6 +49,8 @@ it("orders numeric versions, rejects downgrades, tampering and unsafe update pat
   assert.throws(() => checkDestination(join(svn, "sub"), ""));
   assert.equal(existsSync(out), false);
   assert.deepEqual(unpackRelease(zip, out, current, ""), release);
+  assert.deepEqual(unpackRelease(zip, join(root, "rollback"), { ...current, version: "1.2.0" }, "", true), release);
+  assert.throws(() => unpackRelease(zip, join(root, "wrong-rollback"), current, "", true), /回退包/u);
 });
 
 it("pins the publisher for both the manifest and offline ZIP", (t) => {
@@ -87,7 +89,7 @@ it("checks a local share, requires same-origin confirmation and keeps the old se
   assert.ok(address && typeof address !== "string");
   const origin = "http://127.0.0.1:" + address.port;
   const base = origin + "/api/updates";
-  assert.deepEqual(await (await fetch(base)).json(), { configured: false, history: { current: "", versions: [] } });
+  assert.deepEqual(await (await fetch(base)).json(), { configured: false, history: { current: "", versions: [] }, notes: "" });
   writeFileSync(config, source);
   assert.equal((await fetch(base)).status, 400);
   writeFileSync(join(source, "latest.json"), JSON.stringify(info));
@@ -103,6 +105,30 @@ it("checks a local share, requires same-origin confirmation and keeps the old se
   await server.shutdown();
   assert.equal(activated.length, 1);
   assert.equal(server.listening, false);
+});
+
+it("verifies a ZIP in source development mode without changing the project", async (t) => {
+  const { db, root, zip } = bundle(t);
+  const before = readdirSync(root).sort();
+  const server = createLocalHubServer({ db, developmentRelease: {
+    version: "1.0.0", modifiedAt: "2026-12-24T00:00:00.000Z", notes: "当前版本",
+  } });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.shutdown());
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const origin = "http://127.0.0.1:" + address.port;
+  const url = origin + "/api/updates/verify";
+  assert.equal((await fetch(url, { method: "POST", body: zip })).status, 400);
+  const response = await fetch(url, { method: "POST", body: zip,
+    headers: { origin, "x-confirm-update": "yes", "content-type": "application/octet-stream" } });
+  assert.deepEqual(await response.json(), { verified: true, version: "1.1.0", notes: "新版" });
+  const wrongRollback = await fetch(url, { method: "POST", body: zip,
+    headers: { origin, "x-confirm-update": "yes", "x-package-rollback": "yes", "content-type": "application/octet-stream" } });
+  assert.equal(wrongRollback.status, 400);
+  assert.match((await wrongRollback.json()).error, /回退包/u);
+  assert.deepEqual(readdirSync(root).sort(), before);
 });
 
 it("accepts a trusted local ZIP without requiring a manual checksum", async (t) => {

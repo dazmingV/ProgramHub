@@ -57,7 +57,7 @@ export function parseManifest(value: unknown, key: string): Manifest {
 }
 
 // 发布器只生成无扩展字段的 ZIP32。只读取已验证字节中的本地文件头，不调用系统解压命令。
-export function unpackRelease(zip: Buffer, target: string, current: Release, expected: string) {
+export function unpackRelease(zip: Buffer, target: string, current: Release, expected: string, rollback = false) {
   check(zip.length >= 22 && zip.length <= maxPackage, "升级包大小无效。");
   if (expected) {
     check(/^[a-f0-9]{64}$/u.test(expected) && createHash("sha256").update(zip).digest("hex") === expected,
@@ -116,7 +116,8 @@ export function unpackRelease(zip: Buffer, target: string, current: Release, exp
   }
   const release = validateRelease(JSON.parse(files.get("app/release.json")!.toString()));
   check(!current.publicKey || release.publicKey === current.publicKey, "升级包发布者不匹配。");
-  check(newer(release.version, current.version), "请选择比当前版本更新的安装包。");
+  check(rollback ? newer(current.version, release.version) : newer(release.version, current.version),
+    rollback ? "请选择版本号低于当前版本的回退包。" : "请选择比当前版本更新的安装包。");
   const html = files.get("app/client/index.html")!.toString();
   const assets = [...html.matchAll(/(?:src|href)="\/(assets\/[\w.-]+)"/gu)];
   check(assets.length > 0 && assets.every((m) => files.has("app/client/" + m[1])), "前端资源不完整。");

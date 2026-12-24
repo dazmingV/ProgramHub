@@ -24,7 +24,7 @@
 
 ## Windows 同事版
 
-维护者在 Mac 上运行 `npm run package:win`，将 `dist/windows/` 中的 Windows x64 完整 ZIP 发给同事。解压后双击「启动程序中心.bat」，无需单独安装 Node.js。后续在「词典与设置」打开「版本与更新」，选择本地包或使用共享目录。详见[绿色版与升级说明](docs/windows-release.md)。
+维护者在 Mac 上运行 `npm run package:win`，将 `dist/windows/` 中的 Windows x64 完整 ZIP 发给同事。解压后双击「启动程序中心.bat」，无需单独安装 Node.js。后续打开顶部导航的「版本更新」，查看本版改动、选择本地包、使用共享目录或回退历史版本。详见[绿色版与升级说明](docs/windows-release.md)。
 
 ## 源码版快速开始
 
@@ -38,6 +38,8 @@ npm run start
 ```
 
 更新代码后请重新运行 `npm run build` 或 `npm run check`，双击脚本会复用已有构建。
+
+源码模式在顶部「版本更新」展示 `CHANGELOG.md` 中的当前版本改动，并提供「选择压缩包更新」和「回退上一版本」，分别校验新版、旧版 ZIP 的版本方向、文件完整性和更新说明；校验只使用系统临时目录，不覆盖源码。正式分发时，使用者选择维护者提供的 ZIP 并确认更新，无需 GitHub 或联网检查。
 
 启动后浏览器访问 `http://127.0.0.1:4310`。也可直接双击 `scripts/start-mac.command`（Mac）或 `scripts/start-windows.bat`（Windows）。
 

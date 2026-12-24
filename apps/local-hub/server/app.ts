@@ -12,7 +12,7 @@ import { indexVersion, programIndex } from "./index-cache.js";
 import { scanPrograms } from "./scanner.js";
 import { exportSnapshot, importSnapshot } from "./snapshot.js";
 import { bool, check, HubError, name, object, oneOf, serial, string } from "./validation.js";
-import type { Updates } from "./updates.js";
+import { verifyUploadedRelease, type Updates } from "./updates.js";
 import { getDatabaseStats, type LocalHubDatabase } from "./db.js";
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -138,6 +138,11 @@ async function route(req: IncomingMessage, url: URL, options: LocalHubServerOpti
   if (options.updates && req.method === "POST" && pathname === "/api/updates/rollback") {
     check(req.headers.origin && req.headers["x-confirm-update"] === "yes", "请从本机页面确认回退。");
     return options.updates.rollback(await readBody(req), repo.getSettings().svnRootPath);
+  }
+  if (options.developmentRelease && req.method === "POST" && pathname === "/api/updates/verify") {
+    check(req.headers.origin && req.headers["x-confirm-update"] === "yes", "请从本机页面确认校验。");
+    return verifyUploadedRelease(req, { version: options.developmentRelease.version,
+      notes: options.developmentRelease.notes ?? "", publicKey: "" }, req.headers["x-package-rollback"] === "yes");
   }
   if (req.method === "GET" && pathname === "/api/updates") {
     if (options.updates) return options.updates.status();

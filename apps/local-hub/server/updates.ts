@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { lstat, open } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { basename, dirname, join, resolve } from "node:path";
@@ -61,6 +62,20 @@ async function upload(req: IncomingMessage) {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
+}
+
+export async function verifyUploadedRelease(req: IncomingMessage, current: Release, rollback = false) {
+  const zip = await upload(req);
+  const temp = mkdtempSync(join(tmpdir(), "program-hub-verify-"));
+  try {
+    const release = unpackRelease(zip, join(temp, "package"), current, "", rollback);
+    return { verified: true, version: release.version, notes: release.notes };
+  } catch (error) {
+    if (error instanceof HubError) throw error;
+    throw new HubError(400, "无法校验更新包，请检查 ZIP 内容。");
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 }
 
 export type VersionEntry = { id: string; version: string; activatedAt: string };
@@ -141,11 +156,11 @@ export class Updates {
   async status() {
     const history = readVersionHistory(this.home);
     const folder = this.source();
-    if (!folder) return { configured: false, history };
+    if (!folder) return { configured: false, history, notes: this.release.notes };
     const data = await readSource(folder, "latest.json", 16384, 4000);
     const info = parseManifest(JSON.parse(data.toString()), this.release.publicKey);
     const latest = newer(info.version, this.release.version) ? { version: info.version, notes: info.notes } : null;
-    return { configured: true, latest, history };
+    return { configured: true, latest, history, notes: this.release.notes };
   }
 
   async rollback(value: unknown, svn: string) {
