@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "build": "npm run build --workspace @program-hub/core && npm run build --workspace @program-hub/local-hub",
+    "package:win": "npm run build && node scripts/package-win.mjs",
     "check": "npm run typecheck && npm run lint && npm test && npm run build",
     "dev": "npm run build --workspace @program-hub/core && npm run dev --workspace @program-hub/local-hub",
     "lint": "eslint packages apps",

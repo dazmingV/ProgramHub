@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import {
   COMMON_CUSTOMER_ID, DIMENSION_KINDS, type DictionaryTerm, type DimensionKind, type LocalHubSettings, type SnapshotV1,
 } from "@program-hub/core";
@@ -6,9 +6,9 @@ import { ApiError, request, useAction, type Hub, type Stats } from "./api";
 import { Feedback, Icon, labels, time } from "./ui";
 import { TermEditor, type Editor } from "./TermEditor";
 
-export function SettingsPage({ hub }: { hub: Hub }) {
+export function SettingsPage({ hub, children }: { hub: Hub; children?: ReactNode }) {
   return <>
-    <div className="page-head"><h1>词典与设置</h1></div>
+    <div className="page-head between"><h1>词典与设置</h1>{children}</div>
     <div className="settings-grid">
       <Directories hub={hub} key={JSON.stringify(hub.settings)} />
       <Dictionary hub={hub} />

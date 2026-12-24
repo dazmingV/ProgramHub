@@ -22,7 +22,11 @@
 | `docs/architecture.md` | 个人 MVP 现行产品与架构设计 |
 | `docs/archive/` | 历史妙搭方案留档（完整代码保存在 `archive/miaoda-v0` 分支） |
 
-## 快速开始
+## Windows 同事版
+
+维护者在 Mac 上运行 `npm run package:win`，将 `dist/windows/` 中的 Windows x64 完整 ZIP 发给同事。解压后双击「启动程序中心.bat」，无需单独安装 Node.js。后续在「词典与设置」打开「版本与更新」，选择本地包或使用共享目录。详见[绿色版与升级说明](docs/windows-release.md)。
+
+## 源码版快速开始
 
 需要 **Node.js 24**（内置 `node:sqlite`，无需额外编译环境）：
 

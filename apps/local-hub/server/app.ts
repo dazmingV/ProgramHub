@@ -11,6 +11,7 @@ import { indexVersion, programIndex } from "./index-cache.js";
 import { scanPrograms } from "./scanner.js";
 import { exportSnapshot, importSnapshot } from "./snapshot.js";
 import { bool, check, HubError, name, object, oneOf, serial, string } from "./validation.js";
+import type { Updates } from "./updates.js";
 import { getDatabaseStats, type LocalHubDatabase } from "./db.js";
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -56,6 +57,7 @@ const tryServeStatic = (reqPath: string, staticDir: string, res: ServerResponse)
 export interface LocalHubServerOptions {
   readonly db: LocalHubDatabase;
   readonly staticDir?: string;
+  readonly updates?: Updates;
   readonly revealFile?: Parameters<typeof revealExportRecord>[2];
   readonly reveal?: typeof revealProgram;
 }
@@ -126,10 +128,17 @@ async function route(req: IncomingMessage, url: URL, options: LocalHubServerOpti
   const { db } = options;
   const repo = new Repository(db);
   const { pathname, searchParams } = url;
+  if (options.updates && req.method === "POST" && pathname === "/api/updates/apply") {
+    check(req.headers.origin && req.headers["x-confirm-update"] === "yes", "请从本机页面确认升级。");
+    return options.updates.apply(req, repo.getSettings().svnRootPath);
+  }
+  if (options.updates && req.method === "GET" && pathname === "/api/updates") return options.updates.status();
   const body = req.method === "GET" ? {} : await readBody(req);
   switch (req.method + " " + pathname) {
     case "GET /api/health":
-      return { status: "ok", version: "0.2.0", nodeVersion: process.version,
+      return { status: "ok", version: options.updates?.release.version ?? "0.2.0",
+        ...(options.updates && { portable: true, signed: !!options.updates.release.publicKey,
+          rollback: process.env.PROGRAM_HUB_ROLLBACK === "1" }), nodeVersion: process.version,
         dbPath: db.path, stats: getDatabaseStats(db) };
     case "GET /api/settings": return repo.getSettings();
     case "PUT /api/settings": return repo.updateSettings(body);
@@ -244,7 +253,10 @@ export const createLocalHubServer = (options: LocalHubServerOptions): Server & {
         if (isScan) scanning = true;
         const task = route(req, url, options, queue);
         pending.add(task);
-        try { sendJson(res, 200, await task); }
+        try {
+          sendJson(res, 200, await task);
+          if (req.method === "POST" && url.pathname === "/api/updates/apply") void shutdown();
+        }
         finally {
           pending.delete(task);
           if (isScan) scanning = false;

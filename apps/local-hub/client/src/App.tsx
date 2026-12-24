@@ -3,6 +3,7 @@ import type { DictionaryTerm, LocalHubSettings } from "@program-hub/core";
 import { request, useAction, useQuery, type Health, type Scan } from "./api";
 import { Feedback, Icon, Modal, Toast } from "./ui";
 import { ProgramsPage } from "./ProgramsPage";
+import { Updates } from "./Updates";
 import { SettingsPage } from "./SettingsPage";
 import { RecordsPage } from "./RecordsPage";
 
@@ -23,6 +24,7 @@ export function App() {
   const termMap = useMemo(() => new Map(terms.data?.map((t) => [t.id, t])), [terms.data]);
   const health = useQuery<Health>("health", revision);
   const stats = health.data?.stats;
+  const [updatesOpen, setUpdatesOpen] = useState(false);
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [stopped, setStopped] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -119,11 +121,16 @@ export function App() {
           {shutdown.pending ? "正在关闭…" : "确认关闭"}</button>
       </div>
     </Modal>}
+    {health.data?.portable && <Updates health={health.data} open={updatesOpen} setOpen={setUpdatesOpen}
+      blocked={settingsDirty || action.pending} />}
     <main className={"wrap page-" + page}>
+      {health.data?.rollback && <div className="notice" role="status">新版启动失败，已返回 v{health.data.version}。</div>}
       <Feedback {...action} />
       {error ? <div className="card pad"><p role="alert">{error}</p><button onClick={refresh}>重试连接</button></div>
         : !hub ? <p role="status">正在连接本地服务…</p>
-        : page === "settings" ? <SettingsPage hub={hub} />
+        : page === "settings" ? <SettingsPage hub={hub}>
+          {health.data?.portable && <button onClick={() => setUpdatesOpen(true)}><Icon name="sync" />版本与更新 · v{health.data.version}</button>}
+        </SettingsPage>
         : page === "records" ? <RecordsPage hub={hub} /> : <ProgramsPage hub={hub} />}
     </main>
     {toast && <Toast key={toast.id} text={toast.text} onDone={dismissToast} />}

@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 
 import { createLocalHubServer } from "./app.js";
+import { Updates } from "./updates.js";
 import { openLocalDatabase } from "./db.js";
 
 const host = "127.0.0.1";
@@ -9,7 +10,10 @@ const port = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort < 6553
 
 const db = openLocalDatabase();
 const staticDir = resolve(import.meta.dirname, "../client");
-const server = createLocalHubServer({ db, staticDir });
+const home = process.env.PROGRAM_HUB_HOME;
+const updates = home && process.send ? new Updates(home, resolve(import.meta.dirname, ".."), (folder) =>
+  new Promise<void>((done, fail) => process.send!({ folder }, (error) => error ? fail(error) : done()))) : null;
+const server = createLocalHubServer({ db, staticDir, ...(updates && { updates }) });
 
 server.once("close", () => db.close());
 process.on("SIGINT", () => server.shutdown());
@@ -25,7 +29,11 @@ server.on("error", (error: NodeJS.ErrnoException) => {
   process.exit(1);
 });
 
-server.listen(port, host, () => {
+const trial = process.env.PROGRAM_HUB_TRIAL === "1" && updates;
+server.listen(trial ? 0 : port, host, () => {
+  const address = server.address();
+  if (updates && address && typeof address !== "string") process.send!({ ready: address.port });
+  if (trial) return;
   console.log(`ProgramHub 本地版已启动：http://${host}:${port}`);
   console.log(`本地数据库位置：${db.path}`);
 });

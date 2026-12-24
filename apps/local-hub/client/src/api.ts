@@ -9,7 +9,7 @@ type Size = { fileCount: number; sizeBytes: number };
 export interface ExportResult {
   record: ExportRecord; exportPath: string; archiveBytes: number; before: Size; after: Size;
 }
-export type Health = { stats: Stats & { availablePrograms?: number } };
+export type Health = { version: string; portable?: boolean; signed?: boolean; rollback?: boolean; stats: Stats & { availablePrograms?: number } };
 export type Stats = { dictionaryTerms: number; programs: number; programTags: number; exportRecords: number };
 
 export class ApiError extends Error {
