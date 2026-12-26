@@ -48,7 +48,43 @@ export function Toast({ text, onDone }: { text: string; onDone: () => void }) {
     const timer = window.setTimeout(onDone, 5000);
     return () => clearTimeout(timer);
   }, [text, onDone]);
-  return <div className="toast" role="status">{text}</div>;
+  return <div className="toast" role="status">
+    <span>{text}</span>
+    <button type="button" className="quiet toast-close" aria-label="关闭提示" onClick={onDone}>
+      <Icon name="close" size={14} />
+    </button>
+  </div>;
+}
+
+export function Pagination({ page, pages, start, end, total, goTo, label = "分页" }: {
+  page: number; pages: number; start: number; end: number; total: number; goTo: (page: number) => void; label?: string;
+}) {
+  // 小范围直接列出页码，长列表始终保留首页、末页和当前位置。
+  const numbers = pages <= 7 ? Array.from({ length: pages }, (_, i) => i + 1)
+    : page <= 4 ? [1, 2, 3, 4, 5, null, pages]
+    : page >= pages - 3 ? [1, null, pages - 4, pages - 3, pages - 2, pages - 1, pages]
+    : [1, null, page - 1, page, page + 1, null, pages];
+  return <div className="pagination" role="navigation" aria-label={label}>
+    <small aria-live="polite">{start}–{end} 条，共 {total} 条</small>
+    <div className="page-buttons">
+      <button aria-label="上一页" disabled={page === 1} onClick={() => goTo(page - 1)}><Icon name="arrow" /></button>
+      {numbers.map((n, i) => n === null ? <span key={"gap" + i} aria-hidden="true">…</span>
+        : <button key={n} aria-label={"第 " + n + " 页"} aria-current={page === n ? "page" : undefined}
+          onClick={() => goTo(n)}>{n}</button>)}
+      <button aria-label="下一页" disabled={page === pages} onClick={() => goTo(page + 1)}><Icon name="arrow" /></button>
+    </div>
+    <form className="page-jump" onSubmit={(e) => {
+      e.preventDefault();
+      const input = e.currentTarget.elements.namedItem("page") as HTMLInputElement;
+      goTo(input.valueAsNumber);
+      input.blur();
+    }}>
+      <span>共 {pages} 页</span>
+      <input key={page} name="page" type="number" min={1} max={pages} required defaultValue={page}
+        aria-label="跳转页码" onFocus={(e) => e.target.select()} />
+      <button type="submit" aria-label="跳转到指定页">跳转</button>
+    </form>
+  </div>;
 }
 
 export function Feedback({ error, notice }: { error?: string; notice?: string }) {

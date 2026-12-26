@@ -37,9 +37,9 @@ npm run check
 npm run start
 ```
 
-更新代码后请重新运行 `npm run build` 或 `npm run check`，双击脚本会复用已有构建。
+双击 Mac 或 Windows 源码启动脚本时，脚本会检查构建产物和源码修改时间，按需重新构建并在后台启动服务。直接运行 `npm run start` 前请先用 `npm run build` 或 `npm run check` 更新构建产物。
 
-源码模式在顶部「版本更新」展示 `CHANGELOG.md` 中的当前版本改动，并提供「选择压缩包更新」和「回退上一版本」，分别校验新版、旧版 ZIP 的版本方向、文件完整性和更新说明；校验只使用系统临时目录，不覆盖源码。正式分发时，使用者选择维护者提供的 ZIP 并确认更新，无需 GitHub 或联网检查。
+源码模式在顶部「版本更新」展示 `CHANGELOG.md` 中的当前版本改动，并提供「选择更新包校验」和「选择回退包校验」，分别校验新版、旧版 ZIP 的版本方向、文件完整性和更新说明；校验只使用系统临时目录，不覆盖源码。正式分发时，使用者选择维护者提供的 ZIP 并确认更新，无需 GitHub 或联网检查。
 
 启动后浏览器访问 `http://127.0.0.1:4310`。也可直接双击 `scripts/start-mac.command`（Mac）或 `scripts/start-windows.bat`（Windows）。
 

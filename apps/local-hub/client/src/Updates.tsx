@@ -11,6 +11,33 @@ type Status = {
   history: { current: string; versions: VersionEntry[] };
 };
 
+function renderInlineCode(text: string) {
+  return text.split(/(`[^`]+`)/gu).map((part, index) =>
+    part.startsWith("`") && part.endsWith("`") && part.length > 2
+      ? <code key={index}>{part.slice(1, -1)}</code>
+      : part);
+}
+
+function ReleaseNotesText({ text }: { text: string }) {
+  const blocks: Array<{ type: "p"; text: string } | { type: "ul"; items: string[] }> = [];
+  for (const rawLine of text.split(/\r?\n/u)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const match = /^-\s+(.*)$/u.exec(line);
+    if (match?.[1]) {
+      const last = blocks[blocks.length - 1];
+      if (last?.type === "ul") last.items.push(match[1]);
+      else blocks.push({ type: "ul", items: [match[1]] });
+    } else {
+      blocks.push({ type: "p", text: line });
+    }
+  }
+  return <div className="release-notes-body">{blocks.map((block, index) =>
+    block.type === "ul"
+      ? <ul key={index}>{block.items.map((item, i) => <li key={i}>{renderInlineCode(item)}</li>)}</ul>
+      : <p key={index}>{renderInlineCode(block.text)}</p>)}</div>;
+}
+
 export function Updates({ health, blocked }: { health: Health; blocked: boolean }) {
   const [revision, setRevision] = useState(0);
   const [status, setStatus] = useState<Status>();
@@ -121,35 +148,37 @@ export function Updates({ health, blocked }: { health: Health; blocked: boolean 
         {development && <p className="notice">可直接选择并校验更新或回退 ZIP，查看版本号和更新说明；校验不会覆盖源码或重启服务。</p>}
         <div className="release-notes">
           <h3>本版改动与优化</h3>
-          {status?.notes ? <p>{status.notes}</p> : !error ? <p className="muted">正在读取更新内容…</p> : null}
+          {status?.notes ? <ReleaseNotesText text={status.notes} /> : !error ? <p className="muted">正在读取更新内容…</p> : null}
           <small>{development ? "详细记录：项目根目录 CHANGELOG.md" : "该版本说明同时保存在 app/release.json"}</small>
         </div>
       </section>
 
       <section className="card pad stack update-actions">
-        <div className="between"><h2><Icon name="down" size={20} />选择压缩包更新</h2>
+        <div className="between"><h2><Icon name="down" size={20} />{development ? "压缩包校验（源码模式）" : "选择压缩包更新"}</h2>
           {!development && <button className="link" disabled={action.pending || !!restart || (!status && !error)}
             onClick={() => { clearFile(); setRevision(revision + 1); }}>重新检查</button>}</div>
         {!development && restart ? <p role="status">版本切换中，请稍候…</p> : <>
           {!development && <>
             <strong>{latest ? "发现新版本 v" + latest.version : !status && !error ? "正在检查更新…" :
               status?.configured ? "已是最新版本" : "离线更新"}</strong>
-            {latest && <p className="notice">{latest.notes}</p>}
+            {latest && <ReleaseNotesText text={latest.notes} />}
             {status && !status.configured && <small>如需自动检查，请在启动脚本旁的「更新目录.txt」填写共享目录。</small>}
           </>}
-          <span className="label">新版压缩包（完整 ZIP）</span>
+          <span className="label">{development ? "待校验的发行版压缩包（完整 ZIP）" : "新版压缩包（完整 ZIP）"}</span>
           <input ref={input} className="visually-hidden" type="file" accept=".zip" disabled={action.pending}
             onChange={(e) => { setFile(e.target.files?.[0]); setCandidate(undefined); action.clear(); }} />
           <div className="inline zip-picker">
             <button type="button" disabled={action.pending || !!restart} onClick={() => chooseFile("update")}>
-              <Icon name="folder" size={16} />{file && packageMode === "update" ? "重新选择压缩包" : "选择压缩包更新"}</button>
+              <Icon name="folder" size={16} />{development
+                ? (file && packageMode === "update" ? "重选更新包" : "选择更新包校验")
+                : (file && packageMode === "update" ? "重新选择压缩包" : "选择压缩包更新")}</button>
             {development && <button type="button" disabled={action.pending} onClick={() => chooseFile("rollback")}>
-              <Icon name="history" size={16} />回退上一版本</button>}
+              <Icon name="history" size={16} />{file && packageMode === "rollback" ? "重选回退包" : "选择回退包校验"}</button>}
             {file ? <span className="zip-file">{packageMode === "rollback" ? "回退包：" : ""}{file.name}</span> :
               <small>更新选择新版 ZIP；回退选择上一版 ZIP</small>}
           </div>
           {candidate && <div className="release-notes update-candidate"><h3>{packageMode === "rollback" ? "回退包" : "更新包"} v{candidate.version} 校验通过</h3>
-            <p>{candidate.notes || "本版未填写更新说明。"}</p></div>}
+            <ReleaseNotesText text={candidate.notes || "本版未填写更新说明。"} /></div>}
           {!development && file && latest && <div className="between">已选择本地包
             <button className="link" disabled={action.pending} onClick={clearFile}>改用共享目录</button></div>}
           {development ? <small>{packageMode === "rollback" ?

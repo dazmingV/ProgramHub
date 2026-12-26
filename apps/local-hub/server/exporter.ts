@@ -46,7 +46,7 @@ export async function revealExportRecord(
   const path = rootPath(record.exportPath);
   const root = existingRoot(settings.exportRootPath);
   check(inside(root, path), "文件不在本机导出目录内，请确认导出设置。");
-  const target = safeTarget(root, relative(root, path));
+  const target = safeTarget(root, relative(root, path), "导出文件不存在，可能已被移动或删除。");
   check(lstatSync(target).isFile(), "导出目标必须是普通文件。");
   return reveal(target);
 }
@@ -66,6 +66,7 @@ export async function revealFile(path: string, platform: NodeJS.Platform = proce
 }
 
 function outputDirectory(configured: string, svn: string): string {
+  check(configured.trim(), "请先在「词典与设置」中配置导出目录。");
   const path = rootPath(configured);
   let ancestor = path;
   while (!lstatSync(ancestor, { throwIfNoEntry: false })) {

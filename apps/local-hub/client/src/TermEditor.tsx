@@ -33,7 +33,7 @@ export function TermEditor({ editor, close, saved }: {
         <div className="pair">
           <label>维度<select value={kind} disabled={editing} onChange={(e) => setKind(e.target.value as DimensionKind)}>
             {DIMENSION_KINDS.map((k) => <option key={k} value={k}>{labels[k]}</option>)}</select></label>
-          <label>排序值<input type="number" required value={order} onChange={(e) => setOrder(e.target.value)} /></label>
+          <label>排序值<input type="number" step={1} required value={order} onChange={(e) => setOrder(e.target.value)} /></label>
         </div>
         <label>词项 ID<input disabled={editing} value={id} placeholder="留空自动生成"
           onChange={(e) => setId(e.target.value)} /></label>

@@ -83,6 +83,7 @@ function Directories({ hub }: { hub: Hub }) {
           onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) add(); }}
           onChange={(e) => setIgnore(e.target.value)} />
           <button disabled={!ignore.trim()} onClick={add}>添加</button></div>
+        {ignore.trim() && <small className="input-hint">按回车或点击「添加」加入列表；直接保存也会一并加入。</small>}
         {draft.ignoredDirs.length > 0 && <div className="choices">{draft.ignoredDirs.map((dir) =>
           <button className="token" key={dir} aria-label={"移除 " + dir}
             onClick={() => change({ ignoredDirs: draft.ignoredDirs.filter((v) => v !== dir) })}>{dir}<Icon name="close" size={14} /></button>)}</div>}
@@ -115,9 +116,14 @@ function Directories({ hub }: { hub: Hub }) {
 
 function Dictionary({ hub }: { hub: Hub }) {
   const [kind, setKind] = useState<DimensionKind>("plc_model");
+  const [search, setSearch] = useState("");
   const [editor, setEditor] = useState<Editor>();
   const action = useAction();
-  const items = hub.terms.filter((t) => t.kind === kind);
+  const kindItems = hub.terms.filter((t) => t.kind === kind);
+  const queryText = search.trim().normalize("NFC").toLowerCase();
+  const items = queryText
+    ? kindItems.filter((t) => [t.canonicalName, ...t.aliases].some((w) => w.normalize("NFC").toLowerCase().includes(queryText)))
+    : kindItems;
   const seed = () => action.run(async () => {
     const result = await request<{ added: number; skipped: number; supplemented: number }>("dictionaries/seed", "POST");
     hub.refresh();
@@ -145,14 +151,16 @@ function Dictionary({ hub }: { hub: Hub }) {
     <div className="between"><h2><Icon name="book" size={20} />配置词典</h2>
       <button className="link" disabled={action.pending} onClick={seed}>一键导入</button></div>
     <div className="tabs">{DIMENSION_KINDS.map((k) => <button key={k} aria-pressed={k === kind}
-      onClick={() => { setKind(k); action.clear(); }}>{labels[k]}</button>)}</div>
-    <div className="between"><span className="muted">{items.length} 个词项</span>
+      onClick={() => { setKind(k); setSearch(""); action.clear(); }}>{labels[k]}</button>)}</div>
+    <div className="between"><span className="muted">{queryText ? `匹配 ${items.length} / ${kindItems.length} 个词项` : `${items.length} 个词项`}</span>
       <div className="inline">
         <button disabled={action.pending || hub.scanning} onClick={reextract}><Icon name="sync" />重新初筛</button>
         <button disabled={action.pending} onClick={() => { action.clear(); setEditor({ mode: "create", kind }); }}>
           <Icon name="plus" />新增词项</button>
       </div>
     </div>
+    <input className="dict-search" type="search" aria-label="搜索词项" placeholder="搜索当前维度词项或别名"
+      value={search} onChange={(e) => setSearch(e.target.value)} />
     <small>导入词典时自动补标。修改词项后可重新初筛，补充缺失标签，保留已有标签。</small>
     <Feedback {...action} />
     <div className="term-list">
@@ -167,7 +175,7 @@ function Dictionary({ hub }: { hub: Hub }) {
           <button className="quiet" disabled={action.pending} onClick={() => change(term, true)}>删除</button>
         </>}
       </div>)}
-      {!items.length && <p className="muted">暂无词项。首次扫描前请先导入常用词典。</p>}
+      {!items.length && <p className="muted">{queryText ? "没有匹配的词项。" : "暂无词项。首次扫描前请先导入常用词典。"}</p>}
     </div>
     {editor && <TermEditor editor={editor} close={() => setEditor(undefined)} saved={(term) => {
       setEditor(undefined); setKind(term.kind); hub.refresh();

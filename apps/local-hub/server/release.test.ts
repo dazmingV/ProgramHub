@@ -51,6 +51,7 @@ it("orders numeric versions, rejects downgrades, tampering and unsafe update pat
   assert.deepEqual(unpackRelease(zip, out, current, ""), release);
   assert.deepEqual(unpackRelease(zip, join(root, "rollback"), { ...current, version: "1.2.0" }, "", true), release);
   assert.throws(() => unpackRelease(zip, join(root, "wrong-rollback"), current, "", true), /回退包/u);
+  assert.throws(() => unpackRelease(Buffer.from("bad"), join(root, "too-small"), current, ""), /不是有效的 ZIP 升级包/u);
 });
 
 it("pins the publisher for both the manifest and offline ZIP", (t) => {

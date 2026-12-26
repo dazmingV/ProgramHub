@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync, symlinkSync } from "node:fs";
+import { mkdirSync, readdirSync, symlinkSync } from "node:fs";
 import { Agent, get, request } from "node:http";
 import { connect } from "node:net";
 import { join } from "node:path";
@@ -622,4 +622,75 @@ it("filters indexed programs by multiple customers without duplicating rows", as
   assert.equal((await call("programs?customerIds=")).length, 5);
   repo.updateProgramConfig(a.id, { customerId: c.config.customerId });
   assert.deepEqual(await call(base), [b]);
+});
+
+it("rejects exportRootPath inside svnRootPath or an SVN working copy when saving settings", async (t) => {
+  const { call, svn, file } = await api(t);
+  await call("settings", "PUT", { exportRootPath: svn }, 400);
+  await call("settings", "PUT", { exportRootPath: join(svn, "exports") }, 400);
+  file(".svn/entries");
+  await call("settings", "PUT", { exportRootPath: join(svn, "nested", "out") }, 400);
+});
+
+it("reports clear messages for empty export directory and missing exported files", async (t) => {
+  const { call, file, repo, out } = await api(t);
+  file("a.zip", "payload");
+  await call("scan", "POST");
+  const [p] = repo.listPrograms();
+  assert.ok(p);
+  await call("settings", "PUT", { exportRootPath: "" });
+  const emptyErr = await call("programs/" + p.id + "/export", "POST", { cleanMode: true }, 400);
+  assert.match(emptyErr.error, /导出目录/u);
+  await call("settings", "PUT", { exportRootPath: out });
+  mkdirSync(out, { recursive: true });
+  const missing = repo.createExportRecord({ programId: p.id, exportPath: join(out, "deleted.zip") });
+  const revealErr = await call("records/" + missing.id + "/reveal", "POST", {}, 404);
+  assert.match(revealErr.error, /导出文件不存在/u);
+});
+
+it("sorts dictionary terms deterministically with common customer first and canonicalName tiebreak", (t) => {
+  const { repo } = fixture(t);
+  repo.createDictionaryTerm({ kind: "customer", canonicalName: "浙江宏达" });
+  repo.createDictionaryTerm({ kind: "customer", canonicalName: "东莞联创" });
+  repo.createDictionaryTerm({ kind: "customer", canonicalName: "江苏华峰" });
+  const customers = repo.listDictionaryTerms().filter((term) => term.kind === "customer");
+  assert.deepEqual(
+    customers.map((term) => term.canonicalName),
+    ["通用", "东莞联创", "江苏华峰", "浙江宏达"],
+  );
+});
+
+it("merges ignoredDirs and cleanExcludePatterns while preserving local defaultCleanExport on merge import", (t) => {
+  const src = fixture(t);
+  const dest = fixture(t);
+  src.repo.updateSettings({ ignoredDirs: ["远端忽略"], defaultCleanExport: false, cleanExcludePatterns: ["*.bak"] });
+  dest.repo.updateSettings({ ignoredDirs: ["本机忽略"], defaultCleanExport: true, cleanExcludePatterns: ["*.tmp"] });
+  const snapshot = exportSnapshot(src.db);
+  importSnapshot(dest.db, snapshot, "merge");
+  const merged = dest.repo.getSettings();
+  assert.deepEqual(merged.ignoredDirs, ["本机忽略", "远端忽略"]);
+  assert.deepEqual(merged.cleanExcludePatterns, ["*.tmp", "*.bak"]);
+  assert.equal(merged.defaultCleanExport, true);
+  assert.equal(merged.svnRootPath, dest.svn);
+  assert.equal(merged.exportRootPath, dest.out);
+});
+
+it("protects verified manual edits from reextract and dictionary seed backfill", async (t) => {
+  const { call, file, repo } = await api(t);
+  file("H5U/江苏华峰/tcp_H5U(Ash1~2T)/main.hcp");
+  await call("dictionaries/seed", "POST");
+  await call("scan", "POST");
+  const [p] = repo.listPrograms();
+  assert.ok(p);
+  const saved = await call("programs/" + p.id, "PUT", {
+    config: { ...p.config, plcModelId: null, tubeCountId: "tube_2t" },
+    verifyStatus: "verified",
+  });
+  assert.equal(saved.verifyStatus, "verified");
+  assert.equal((await call("programs/reextract", "POST")).supplemented, 0);
+  assert.equal((await call("dictionaries/seed", "POST")).supplemented, 0);
+  const after = await call("programs/" + p.id);
+  assert.equal(after.config.plcModelId, null);
+  assert.equal(after.config.tubeCountId, "tube_2t");
+  assert.equal(after.verifyStatus, "verified");
 });

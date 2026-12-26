@@ -64,14 +64,14 @@ export async function chooseDirectory(
         "-NoLogo", "-NoProfile", "-STA", "-Command", windowsScript(title),
       ], { encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 });
       const selected = stdout.replace(/[\r\n]+$/gu, "");
-      return { path: selected ? rootPath(selected) : null };
+      return { path: selected ? rootPath(selected, platform) : null };
     }
     if (platform === "darwin") {
       const { stdout } = await run("osascript", ["-e", macScript(title)], {
         encoding: "utf8", maxBuffer: 64 * 1024,
       });
       const selected = stdout.replace(/[\r\n]+$/gu, "");
-      return { path: selected ? rootPath(selected) : null };
+      return { path: selected ? rootPath(selected, platform) : null };
     }
   } catch (error) {
     if (error instanceof HubError) throw error;

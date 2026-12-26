@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-2026-12-24 11:02 Windows x64 绿色版 v1.0.0 已在 Mac 打包并完成隔离升级测试，尚未分发。Mac 继续使用原启动脚本。见[发布与升级说明](docs/windows-release.md)。详见 [使用手册](docs/user-guide.md) 与 [产品与架构设计](docs/architecture.md)。
+2026-12-27 00:24 源码版已增加筛选状态保留、取用记录分页和 Mac 后台启动。现有 Windows x64 绿色版 v1.0.0 仍为 12 月 24 日的构建，未包含本轮改动。见[发布与升级说明](docs/windows-release.md)。详见 [使用手册](docs/user-guide.md) 与 [产品与架构设计](docs/architecture.md)。
 
 ## 待办
 
@@ -29,6 +29,7 @@
 
 ## 最近验证
 
+- 2026-12-27 00:24 Mac Node.js 24.15.0 下前后端类型检查、Mac 启动脚本语法检查和 48 项定向测试通过，覆盖接口与快照、目录对话框、升级包和打包导出。未进行浏览器交互、双击启动或 Windows 实机验证。
 - 2026-12-24 11:02 Mac Node.js 24.15.0 运行 `npm run check` 通过（56/56），`npm run package:win` 生成完整 ZIP，解压与运行时摘要检查通过。用本机 Node.js 和 Chrome 运行包内代码，模拟旧版升级至 1.0.0 和故障版 1.0.1 回退，保留 47 个词项、2 个程序、1 条 SN 记录和目录设置，两份备份完整性检查通过。未执行 Windows 启动脚本或连接真实共享盘。
 - 2026-12-22 13:59 Mac 上使用 Node.js 24.15.0 运行 `npm run check` 通过（53/53）。Chrome 159 使用临时库实测多客户筛选、叠加关键词、清空、重置、词典导入、未保存提醒和取消关闭。确认关闭后进程退出码 0，端口释放。未使用真实 SVN 或 Windows 实机。
 - 2026-12-20 12:04 Mac 上使用 Node.js 24.15.0 运行 `npm run check` 通过（51/51，退出码 0），`bash -n scripts/start-mac.command` 通过。连续发送两次 SIGINT 和一次 SIGTERM，在途写入完成，端口释放，进程正常退出。Windows 批处理仅做结构检查，使用 PowerShell 7.4.13 模拟进程识别、浏览器调用与旧版进程清理，验证本机 HTTP 关服、就绪重试和超时。Windows 实机双击启动及资源管理器选中含空格、逗号的中文路径待确认。

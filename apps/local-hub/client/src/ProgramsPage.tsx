@@ -1,7 +1,7 @@
-import { memo, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { ProgramRecord } from "@program-hub/core";
 import { query, useQuery, type Hub } from "./api";
-import { Icon, kinds, labels, multiples, Summary, Tags, TermSelect, time, bytes } from "./ui";
+import { Icon, kinds, labels, multiples, Pagination, Summary, Tags, TermSelect, time, bytes } from "./ui";
 import { Review } from "./Review";
 
 const initial = {
@@ -10,16 +10,52 @@ const initial = {
   includeMissing: false, keyword: "", sort: "updated_desc",
 };
 
-export function ProgramsPage({ hub }: { hub: Hub }) {
-  const [fields, setFields] = useState(initial);
+export interface LibraryState {
+  fields: typeof initial;
+  pageSize: number;
+  page: number;
+}
+
+export const initialLibraryState: LibraryState = {
+  fields: initial,
+  pageSize: 10,
+  page: 1,
+};
+
+export function ProgramsPage({ hub, state, onChange }: {
+  hub: Hub;
+  state: LibraryState;
+  onChange: (updater: (prev: LibraryState) => LibraryState) => void;
+}) {
+  const { fields, pageSize, page } = state;
   const [selected, setSelected] = useState("");
-  const [pageSize, setPageSize] = useState(10);
-  const [page, setPage] = useState(1);
+  const [customerSearch, setCustomerSearch] = useState("");
   const results = useRef<HTMLElement>(null);
   const listBody = useRef<HTMLDivElement>(null);
+  const filtersRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = filtersRef.current;
+    if (!el) return;
+    const onPointer = (e: PointerEvent) => {
+      for (const detail of el.querySelectorAll<HTMLDetailsElement>("details[open]")) {
+        if (!detail.contains(e.target as Node)) detail.open = false;
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      for (const detail of el.querySelectorAll<HTMLDetailsElement>("details[open]")) {
+        detail.open = false;
+      }
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, []);
   function change(patch: Partial<typeof initial>) {
-    setPage(1);
-    setFields((old) => ({ ...old, ...patch }));
+    onChange((old) => ({ ...old, page: 1, fields: { ...old.fields, ...patch } }));
   }
   const { data: rows, error } = useQuery<ProgramRecord[]>(
     "programs?" + query(fields), hub.revision, undefined, 30, fields.keyword,
@@ -28,12 +64,17 @@ export function ProgramsPage({ hub }: { hub: Hub }) {
   const current = Math.min(page, pages || 1);
   const start = (current - 1) * pageSize;
   function goTo(next: number) {
-    setPage(next);
+    onChange((old) => ({ ...old, page: next }));
     listBody.current?.scrollTo({ top: 0 });
     const list = results.current;
     if (list && list.getBoundingClientRect().top < 0) list.scrollIntoView({ block: "start" });
   }
-  const reset = () => change(initial);
+  const reset = () => {
+    setCustomerSearch("");
+    change(initial);
+  };
+  const enabledCustomerCount = hub.terms.filter((t) => t.kind === "customer" && t.enabled).length;
+  const customerQuery = customerSearch.trim().normalize("NFC").toLowerCase();
   return <div className="programs-page">
     <div className="page-head">
       <h1>程序库</h1>
@@ -42,7 +83,7 @@ export function ProgramsPage({ hub }: { hub: Hub }) {
           value={fields.keyword} onChange={(e) => change({ keyword: e.target.value })} /></label>
     </div>
     <div className="library">
-      <aside className="card pad filters">
+      <aside className="card pad filters" ref={filtersRef}>
         <div className="between"><h2><Icon name="filter" />灵活筛选</h2>
           <button className="link" onClick={reset}><Icon name="reset" size={14} />重置筛选</button></div>
         {(["plcModelId", "machineSeriesId", "tubeCountId"] as const).map((field) =>
@@ -52,15 +93,28 @@ export function ProgramsPage({ hub }: { hub: Hub }) {
           const values = fields[key];
           const label = labels[kinds[key]];
           const selectedNames = values.map((id) => hub.termMap.get(id)?.canonicalName ?? id).join("、");
+          const isCustomer = key === "customerIds";
+          const visibleTerms = isCustomer && customerQuery
+            ? hub.terms.filter((t) => t.kind !== "customer" ||
+              [t.canonicalName, ...t.aliases].some((w) => w.normalize("NFC").toLowerCase().includes(customerQuery)))
+            : hub.terms;
           return <div key={key} className="multi">
-            <div className="between"><span>{label}{key === "customerIds" && "（可多选）"}</span>
+            <div className="between"><span>{label}{isCustomer && "（可多选）"}</span>
               {values.length > 0 && <button className="link" aria-label={"清空" + label}
                 onClick={() => change({ [key]: [] })}>清空</button>}</div>
-            <details>
+            <details onToggle={(e) => {
+              if (!e.currentTarget.open || !filtersRef.current) return;
+              for (const other of filtersRef.current.querySelectorAll<HTMLDetailsElement>("details[open]")) {
+                if (other !== e.currentTarget) other.open = false;
+              }
+            }}>
               <summary aria-label={label + "，" + (selectedNames || "全部")}>
                 <span title={selectedNames}>{selectedNames || "全部" + label}</span>
                 <Icon name="down" size={15} /></summary>
-              <Tags field={key} terms={hub.terms} values={values}
+              {isCustomer && enabledCustomerCount > 8 && <input className="filter-search" type="search"
+                aria-label="搜索客户名称" placeholder="搜索客户名称" value={customerSearch}
+                onChange={(e) => setCustomerSearch(e.target.value)} />}
+              <Tags field={key} terms={visibleTerms} values={values}
                 onChange={(next) => change({ [key]: next })} />
             </details>
           </div>;
@@ -72,7 +126,11 @@ export function ProgramsPage({ hub }: { hub: Hub }) {
         <div className="toolbar">
           <h2>程序列表{rows ? <span className="numeral">{rows.length}</span> : null}</h2>
           <select aria-label="每页条数" value={pageSize}
-            onChange={(e) => { setPageSize(Number(e.target.value)); goTo(1); }}>
+            onChange={(e) => {
+              const nextSize = Number(e.target.value);
+              onChange((old) => ({ ...old, pageSize: nextSize, page: 1 }));
+              listBody.current?.scrollTo({ top: 0 });
+            }}>
             {[10, 20, 50].map((size) => <option key={size} value={size}>{size} 条 / 页</option>)}
           </select>
           <select aria-label="排序" value={fields.sort} onChange={(e) => change({ sort: e.target.value })}>
@@ -92,42 +150,11 @@ export function ProgramsPage({ hub }: { hub: Hub }) {
                     <button onClick={reset}>重置筛选</button></>}
               </div>}
         </div>
-        {rows && pages > 1 && <Pagination page={current} pages={pages} start={start + 1}
+        {rows && pages > 1 && <Pagination label="程序分页" page={current} pages={pages} start={start + 1}
           end={Math.min(start + pageSize, rows.length)} total={rows.length} goTo={goTo} />}
       </section>
     </div>
     {selected && <Review key={selected} id={selected} hub={hub} close={() => setSelected("")} />}
-  </div>;
-}
-
-function Pagination({ page, pages, start, end, total, goTo }: {
-  page: number; pages: number; start: number; end: number; total: number; goTo: (page: number) => void;
-}) {
-  // 小范围直接列出页码，长列表始终保留首页、末页和当前位置。
-  const numbers = pages <= 7 ? Array.from({ length: pages }, (_, i) => i + 1)
-    : page <= 4 ? [1, 2, 3, 4, 5, null, pages]
-    : page >= pages - 3 ? [1, null, pages - 4, pages - 3, pages - 2, pages - 1, pages]
-    : [1, null, page - 1, page, page + 1, null, pages];
-  return <div className="pagination" role="navigation" aria-label="程序分页">
-    <small aria-live="polite">{start}–{end} 条，共 {total} 条</small>
-    <div className="page-buttons">
-      <button aria-label="上一页" disabled={page === 1} onClick={() => goTo(page - 1)}><Icon name="arrow" /></button>
-      {numbers.map((n, i) => n === null ? <span key={"gap" + i} aria-hidden="true">…</span>
-        : <button key={n} aria-label={"第 " + n + " 页"} aria-current={page === n ? "page" : undefined}
-          onClick={() => goTo(n)}>{n}</button>)}
-      <button aria-label="下一页" disabled={page === pages} onClick={() => goTo(page + 1)}><Icon name="arrow" /></button>
-    </div>
-    <form className="page-jump" onSubmit={(e) => {
-      e.preventDefault();
-      const input = e.currentTarget.elements.namedItem("page") as HTMLInputElement;
-      goTo(input.valueAsNumber);
-      input.blur();
-    }}>
-      <span>共 {pages} 页</span>
-      <input key={page} name="page" type="number" min={1} max={pages} required defaultValue={page}
-        aria-label="跳转页码" onFocus={(e) => e.target.select()} />
-      <button type="submit" aria-label="跳转到指定页">跳转</button>
-    </form>
   </div>;
 }
 

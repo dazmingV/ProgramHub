@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { lstatSync } from "node:fs";
+import { dirname, join } from "node:path";
 import {
   COMMON_CUSTOMER_ID, DEFAULT_DICTIONARY_SEEDS, DIMENSION_KINDS, compareCodePoint,
   extractProgramConfig, inferCustomerName, uniqueSorted, type DictionaryTerm, type DimensionKind,
@@ -6,7 +8,7 @@ import {
 } from "@program-hub/core";
 import { DEFAULT_SETTINGS, type LocalHubDatabase } from "./db.js";
 import { invalidateIndex } from "./index-cache.js";
-import { rootPath } from "./paths.js";
+import { inside, rootPath } from "./paths.js";
 import type { ScanCache, ScannedProgram } from "./scanner.js";
 import {
   bool, check, HubError, integer, name, object, oneOf, relativeKey, serial, string, strings, timestamp,
@@ -114,6 +116,24 @@ export class Repository {
       defaultCleanExport: bool(values.defaultCleanExport),
       cleanExcludePatterns: strings(values.cleanExcludePatterns),
     };
+    if (settings.exportRootPath) {
+      if (settings.svnRootPath) {
+        check(
+          settings.exportRootPath !== settings.svnRootPath && !inside(settings.svnRootPath, settings.exportRootPath),
+          "导出目录不能设在 SVN 根目录内。",
+        );
+      }
+      let ancestor = settings.exportRootPath;
+      while (!lstatSync(ancestor, { throwIfNoEntry: false }) && dirname(ancestor) !== ancestor) {
+        ancestor = dirname(ancestor);
+      }
+      if (lstatSync(ancestor, { throwIfNoEntry: false })) {
+        for (let parent = ancestor; ; parent = dirname(parent)) {
+          check(!lstatSync(join(parent, ".svn"), { throwIfNoEntry: false }), "禁止将导出目录设在 SVN 工作副本内。");
+          if (dirname(parent) === parent) break;
+        }
+      }
+    }
     const update = this.sql.prepare("UPDATE settings SET value=?, updated_at=? WHERE key=?");
     const save = () => {
       for (const [key, value] of Object.entries(settings)) {
@@ -125,8 +145,12 @@ export class Repository {
   }
 
   listDictionaryTerms(): DictionaryTerm[] {
-    return this.sql.prepare("SELECT * FROM dictionary_terms").all().map(readTerm).sort((a, b) => compareCodePoint(a.kind, b.kind) || a.sortOrder - b.sortOrder ||
-      compareCodePoint(a.id, b.id));
+    return this.sql.prepare("SELECT * FROM dictionary_terms").all().map(readTerm).sort((a, b) =>
+      compareCodePoint(a.kind, b.kind)
+      || a.sortOrder - b.sortOrder
+      || (a.id === COMMON_CUSTOMER_ID ? -1 : b.id === COMMON_CUSTOMER_ID ? 1 : 0)
+      || compareCodePoint(a.canonicalName, b.canonicalName)
+      || compareCodePoint(a.id, b.id));
   }
 
   saveTerm(term: DictionaryTerm, update: boolean): DictionaryTerm {

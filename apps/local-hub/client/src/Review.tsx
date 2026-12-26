@@ -23,14 +23,18 @@ function Details({ initial, hub, close }: Props & { initial: ProgramRecord }) {
   const [program, setProgram] = useState(initial);
   const [config, setConfig] = useState(program.config);
   const [notes, setNotes] = useState(program.notes);
+  const [pendingCustomer, setPendingCustomer] = useState<string | null>(null);
   const [editor, setEditor] = useState<Editor>();
   const [mode, setMode] = useState<"export" | "record">();
   const action = useAction();
   const route = programPath(program.id);
   const missing = program.availability === "missing";
-  const dirty = JSON.stringify(config) !== JSON.stringify(program.config) || notes !== program.notes;
+  const dirty = pendingCustomer !== null ||
+    JSON.stringify(config) !== JSON.stringify(program.config) ||
+    notes !== program.notes;
   function change(patch: Partial<ProgramConfig>) {
     action.clear();
+    if ("customerId" in patch) setPendingCustomer(null);
     setConfig((prev) => ({ ...prev, ...patch }));
   }
   function saved(term: DictionaryTerm) {
@@ -40,35 +44,58 @@ function Details({ initial, hub, close }: Props & { initial: ProgramRecord }) {
     setEditor(undefined);
   }
   const save = () => action.run(async () => {
-    const result = await request<ProgramRecord>(route, "PUT", { config, notes });
+    let nextConfig = config;
+    if (pendingCustomer) {
+      const existing = hub.terms.find(
+        (term) => term.kind === "customer" && term.canonicalName.toLowerCase() === pendingCustomer.toLowerCase(),
+      );
+      const term = existing ?? await request<DictionaryTerm>("dictionaries", "POST", {
+        kind: "customer", canonicalName: pendingCustomer,
+      });
+      nextConfig = { ...config, customerId: term.id };
+    }
+    const result = await request<ProgramRecord>(route, "PUT", {
+      config: nextConfig, notes, verifyStatus: "verified",
+    });
     setProgram(result);
     setConfig(result.config);
+    setNotes(result.notes);
+    setPendingCustomer(null);
     hub.refresh();
-    return "修改已保存。";
+    return "修改已保存并标记为已核对。";
   });
   const reveal = () => action.run(async () => {
     await request(route + "/reveal", "POST", { record: true });
     return "已在文件管理器中定位并记录取用。";
   });
-  const customerCandidates = config.customerId === null
+  const customerCandidates = config.customerId === null && pendingCustomer === null
     ? suggestCustomerCandidates(program.relativePath, hub.terms)
     : [];
-  const adoptCustomer = (canonicalName: string) => action.run(async () => {
+  const adoptCustomer = (canonicalName: string) => {
+    action.clear();
     const existing = hub.terms.find(
       (term) => term.kind === "customer" && term.canonicalName.toLowerCase() === canonicalName.toLowerCase(),
     );
-    const term = existing ?? await request<DictionaryTerm>("dictionaries", "POST", { kind: "customer", canonicalName });
-    setConfig((prev) => ({ ...prev, customerId: term.id }));
-    hub.refresh();
-    return existing ? "已选中已有客户「" + term.canonicalName + "」，请点击保存修改。"
-      : "已创建并选中客户「" + term.canonicalName + "」，请点击保存修改。";
-  });
+    if (existing) {
+      setPendingCustomer(null);
+      setConfig((prev) => ({ ...prev, customerId: existing.id }));
+    } else {
+      setConfig((prev) => ({ ...prev, customerId: null }));
+      setPendingCustomer(canonicalName);
+    }
+  };
   const dismiss = () => { if (!dirty || window.confirm("放弃尚未保存的修改？")) close(); };
 
   return <Modal drawer title="程序详情" close={dismiss} busy={action.pending}>
     <div className="modal-body stack">
       <section className="source">
-        <strong>{program.displayName}</strong><p className="path">{program.relativePath}</p>
+        <div className="between source-head">
+          <strong>{program.displayName}</strong>
+          <span className={program.verifyStatus === "verified" ? "tag" : "tag unknown"}>
+            {program.verifyStatus === "verified" ? "已核对" : "自动初筛"}
+          </span>
+        </div>
+        <p className="path">{program.relativePath}</p>
         <small>{missing && "本地缺失 · "}{time(program.sourceUpdatedAt)} · {program.fileCount} 个文件 · {bytes(program.sizeBytes)}</small>
       </section>
       <div className="between"><h2>配置标签</h2>
@@ -77,6 +104,15 @@ function Details({ initial, hub, close }: Props & { initial: ProgramRecord }) {
       <fieldset disabled={action.pending} className="stack">
         <div className="pair">{singles.map((field) => <TermSelect key={field} field={field} terms={hub.terms}
           value={config[field]} placeholder="未标注" onChange={(value) => change({ [field]: value || null })} />)}</div>
+        {pendingCustomer && <div className="suggest-row">
+          <small>待新建</small>
+          <div className="choices">
+            <button type="button" className="token" aria-label={"取消新建客户 " + pendingCustomer}
+              onClick={() => { action.clear(); setPendingCustomer(null); }}>
+              待保存时新建客户：{pendingCustomer}<Icon name="close" size={13} />
+            </button>
+          </div>
+        </div>}
         {customerCandidates.length > 0 && <div className="suggest-row">
           <small>疑似客户</small>
           <div className="choices">{customerCandidates.map((candidate) =>
@@ -89,12 +125,13 @@ function Details({ initial, hub, close }: Props & { initial: ProgramRecord }) {
         </div>)}
         <label>程序备注<textarea rows={2} placeholder="记录现场配置或特殊要求" value={notes}
           onChange={(e) => { action.clear(); setNotes(e.target.value); }} /></label>
-        <button disabled={!dirty} className="primary save-changes" onClick={save}><Icon name="check" />保存修改</button>
       </fieldset>
     </div>
     <Feedback {...action} />
     {dirty && <small className="save-hint">请先保存修改，再定位、记录或导出。</small>}
     <div className="modal-foot">
+      <button disabled={!dirty || action.pending} className="primary save-changes" onClick={save}>
+        <Icon name="check" />保存修改</button>
       <button disabled={missing || dirty || action.pending} onClick={reveal}><Icon name="folder" />一键定位</button>
       <button disabled={dirty || action.pending} onClick={() => { action.clear(); setMode("record"); }}>仅记录取用</button>
       <button disabled={missing || dirty || action.pending} className="primary"
@@ -126,9 +163,9 @@ function Issue({ program, hub, exporting, close }: Props & { program: ProgramRec
       <strong>{program.displayName}</strong>
       {result ? <>
         <div className="comparison">
-          <div>处理前<strong>{result.before.fileCount} 个文件 · {bytes(result.before.sizeBytes)}</strong></div>
+          <div>打包前（含系统文件）<strong>{result.before.fileCount} 个文件 · {bytes(result.before.sizeBytes)}</strong></div>
           <Icon name="arrow" />
-          <div>处理后<strong>{result.after.fileCount} 个文件 · {bytes(result.after.sizeBytes)}</strong></div>
+          <div>{clean && program.kind === "hcp_dir" ? "清理后" : "打包后"}<strong>{result.after.fileCount} 个文件 · {bytes(result.after.sizeBytes)}</strong></div>
         </div>
         <div>导出文件 · {bytes(result.archiveBytes)}<p className="path">{result.exportPath}</p></div>
         <button disabled={action.pending} onClick={() => action.run(async () => {

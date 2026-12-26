@@ -102,7 +102,15 @@ export function importSnapshot(db: LocalHubDatabase, input: unknown, mode: "merg
       }
       termIds.set(term.id, local?.id ?? term.id);
     }
-    repo.updateSettings(snapshot.settings);
+    if (mode === "replace") {
+      repo.updateSettings(snapshot.settings);
+    } else {
+      const localSettings = repo.getSettings();
+      repo.updateSettings({
+        ignoredDirs: [...new Set([...localSettings.ignoredDirs, ...snapshot.settings.ignoredDirs])],
+        cleanExcludePatterns: [...new Set([...localSettings.cleanExcludePatterns, ...snapshot.settings.cleanExcludePatterns])],
+      });
+    }
 
     // 同名词项或同路径程序可能由两台机器独立创建，保留本机主键并同步改写关联。
     const mapId = (id: string) => termIds.get(id) ?? id;

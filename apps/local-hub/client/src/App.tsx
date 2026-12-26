@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DictionaryTerm, LocalHubSettings } from "@program-hub/core";
 import { request, useAction, useQuery, type Health, type Scan } from "./api";
 import { Feedback, Icon, Modal, Toast } from "./ui";
-import { ProgramsPage } from "./ProgramsPage";
+import { ProgramsPage, initialLibraryState, type LibraryState } from "./ProgramsPage";
 import { Updates } from "./Updates";
 import { SettingsPage } from "./SettingsPage";
-import { RecordsPage } from "./RecordsPage";
+import { RecordsPage, initialRecordsState, type RecordsState } from "./RecordsPage";
 
 type Message = { id: number; text: string; time: string };
 const clock = () => new Date().toLocaleTimeString("sv-SE").slice(0, 5);
@@ -26,6 +26,8 @@ export function App() {
   const health = useQuery<Health>("health", revision);
   const stats = health.data?.stats;
   const [settingsDirty, setSettingsDirty] = useState(false);
+  const [libraryState, setLibraryState] = useState<LibraryState>(initialLibraryState);
+  const [recordsState, setRecordsState] = useState<RecordsState>(initialRecordsState);
   const [stopped, setStopped] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const shutdown = useAction();
@@ -61,8 +63,23 @@ export function App() {
       document.removeEventListener("keydown", onKey);
     };
   }, [openMessages]);
+  useEffect(() => {
+    if (!settingsDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [settingsDirty]);
   const action = useAction();
-  const navigate = (next: Page) => { action.clear(); setPage(next); window.scrollTo(0, 0); };
+  const navigate = (next: Page) => {
+    if (page === "settings" && next !== "settings" && settingsDirty &&
+      !window.confirm("当前目录与扫描设置尚未保存，切换页面将丢失这些修改，确定离开？")) return;
+    action.clear();
+    setPage(next);
+    window.scrollTo(0, 0);
+  };
   const configure = () => navigate("settings");
   const scan = (full = false) => action.run(async () => {
     if (!settings.data?.svnRootPath) { configure(); throw new Error("请先填写并保存 SVN 根目录。"); }
@@ -103,7 +120,8 @@ export function App() {
       </div>
       <div className="counts">{stats?.availablePrograms === undefined ? "程序总数" : "可用程序"}
         <strong>{stats?.availablePrograms ?? stats?.programs ?? "--"}</strong></div>
-      <button className="primary" disabled={!hub || action.pending || settingsDirty} onClick={() => scan()}>
+      <button className="primary" disabled={!hub || action.pending || settingsDirty}
+        title={settingsDirty ? "请先保存目录与扫描设置" : undefined} onClick={() => scan()}>
         <Icon name="scan" />{action.pending ? "扫描中…" : "立即扫描"}</button>
       <button className="shutdown" aria-label="关闭本地服务" title="关闭本地服务"
         disabled={!hub || action.pending} onClick={() => setConfirming(true)}><Icon name="power" size={19} /></button>
@@ -129,7 +147,8 @@ export function App() {
         : page === "settings" ? <SettingsPage hub={hub} />
         : page === "updates" ? health.data ? <Updates health={health.data} blocked={settingsDirty || action.pending} />
           : <p role="status">正在读取版本信息…</p>
-        : page === "records" ? <RecordsPage hub={hub} /> : <ProgramsPage hub={hub} />}
+        : page === "records" ? <RecordsPage hub={hub} state={recordsState} onChange={setRecordsState} />
+        : <ProgramsPage hub={hub} state={libraryState} onChange={setLibraryState} />}
     </main>
     {toast && <Toast key={toast.id} text={toast.text} onDone={dismissToast} />}
   </>;

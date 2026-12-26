@@ -58,7 +58,8 @@ export function parseManifest(value: unknown, key: string): Manifest {
 
 // 发布器只生成无扩展字段的 ZIP32。只读取已验证字节中的本地文件头，不调用系统解压命令。
 export function unpackRelease(zip: Buffer, target: string, current: Release, expected: string, rollback = false) {
-  check(zip.length >= 22 && zip.length <= maxPackage, "升级包大小无效。");
+  check(zip.length <= maxPackage, "升级包不能超过 128 MB。");
+  check(zip.length >= 22, "不是有效的 ZIP 升级包。");
   if (expected) {
     check(/^[a-f0-9]{64}$/u.test(expected) && createHash("sha256").update(zip).digest("hex") === expected,
       "升级包校验码不匹配。");

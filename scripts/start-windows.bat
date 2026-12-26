@@ -18,9 +18,11 @@ if not exist "node_modules" (
 )
 
 if not exist "apps\local-hub\dist\server\index.js" goto build
-if exist "apps\local-hub\dist\client\index.html" goto prepare
+if not exist "apps\local-hub\dist\client\index.html" goto build
+node -e "const fs=require('fs'),p=require('path');const out=['packages/core/dist/index.js','apps/local-hub/dist/server/index.js','apps/local-hub/dist/client/index.html'];if(out.some(f=>!fs.existsSync(f)))process.exit(1);const old=Math.min(...out.map(f=>fs.statSync(f).mtimeMs));function latest(t){if(!fs.existsSync(t))return 0;const s=fs.statSync(t);if(!s.isDirectory())return s.mtimeMs;let m=0;for(const e of fs.readdirSync(t,{withFileTypes:true}))m=Math.max(m,latest(p.join(t,e.name)));return m;}const src=['packages/core/src','apps/local-hub/server','apps/local-hub/client/src','apps/local-hub/client/index.html'];process.exit(src.some(s=>latest(s)>old)?1:0);"
+if not errorlevel 1 goto prepare
 :build
-echo 正在构建本地服务与前端页面...
+echo 检测到首次构建或源码已更新，正在构建本地服务与前端页面...
 call npm run build
 if errorlevel 1 goto failed
 
